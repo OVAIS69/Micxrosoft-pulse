@@ -143,7 +143,9 @@ export function Editions({ portable, onTogglePortable }: EditionsProps) {
               href={plan.href}
               {...(plan.external
                 ? { target: '_blank', rel: 'noreferrer' }
-                : { download: '' })}
+                : /^https?:\/\//i.test(plan.href)
+                  ? {}
+                  : { download: '' })}
               className="c3-btn"
             >
               {plan.cta}

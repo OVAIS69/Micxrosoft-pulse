@@ -47,10 +47,15 @@ export function DownloadButton({
   className = '',
   external = false,
 }: DownloadButtonProps) {
+  const isRemoteFile = /^https?:\/\//i.test(href) && !external;
   return (
     <a
       href={href}
-      {...(external ? { target: '_blank', rel: 'noreferrer' } : { download: '' })}
+      {...(external
+        ? { target: '_blank', rel: 'noreferrer' }
+        : isRemoteFile
+          ? {}
+          : { download: '' })}
       className={`group inline-flex items-center justify-center gap-2 rounded-full bg-white text-black font-medium text-sm px-5 py-3 transition-all hover:bg-white/90 active:scale-[0.98] ${
         full ? 'w-full' : ''
       } ${className}`}

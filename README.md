@@ -90,6 +90,9 @@ This produces two artifacts in `dist/`:
 - `PulseFX-1.0.0-setup.exe` — NSIS installer with Start Menu and desktop shortcuts.
 - `PulseFX-1.0.0-portable.exe` — single-file portable build, no installation required.
 
+Prebuilt binaries are published on the [GitHub Releases](https://github.com/OVAIS69/Micxrosoft-pulse/releases/latest)
+page, which is also where the landing page's download buttons point.
+
 Other useful scripts:
 
 | Command | Description |
@@ -111,17 +114,27 @@ npm run dev        # local dev server
 npm run build      # production build -> site/dist
 ```
 
-After building the app with `npm run dist` in the project root, copy the installers into the site's
-download folder and preview the production build:
+The download buttons point to the installer and portable executables published on GitHub Releases
+(`/releases/latest/download/...`), so the site works on any static host without shipping large
+binaries in git. To bundle the installers next to a locally built site (for example for an offline
+copy), run `npm run copy-downloads`; it copies both `.exe` files from `dist/` into
+`site/dist/downloads/`.
 
-```bash
-cd site
-npm run copy-downloads   # copies both .exe files into site/dist/downloads/
-npm run preview
-```
+### Deploying to Vercel
 
-The download buttons use relative paths (`./downloads/...`), so `site/dist/` can be deployed to any
-static host or served locally. Build outputs (`dist/`, `site/dist/`) are intentionally ignored by git.
+The repository is ready to deploy to Vercel as-is:
+
+1. Import `OVAIS69/Micxrosoft-pulse` at [vercel.com/new](https://vercel.com/new).
+2. Leave **Root Directory** as the repository root — the included `vercel.json` installs and builds
+   the `site/` project and publishes `site/dist`.
+3. Deploy. Every push to `main` redeploys automatically.
+
+Alternatively, set the Vercel project's **Root Directory** to `site`; Vercel auto-detects Vite,
+runs `npm run build` and serves `dist/`.
+
+> Why aren't the `.exe` files served by Vercel? Each installer is over 100 MB — too large for a
+> normal GitHub commit and above Vercel's static file upload limit. They are hosted as GitHub
+> Release assets instead and linked from the site.
 
 ## Using PulseFX
 
@@ -226,6 +239,7 @@ source ──► input ──┬─► dryGain ───────────
 ├─ docs/
 │  └─ screenshots/             README screenshots
 ├─ package.json                App scripts, Electron and electron-builder config
+├─ vercel.json                 One-click Vercel config for the site/ landing page
 └─ README.md
 ```
 
@@ -236,7 +250,7 @@ The `site/` project is a premium, dark, motion-driven landing page for **Micxros
 - Fixed looping background video with liquid-glass panels, animated gradient headline and noise-filtered typography.
 - Interactive workspace mockup of the PulseFX desktop app — switch presets to see the equalizer and effects animate.
 - Sections for features, echo-free System Audio, compatibility, testimonials, editions and final download CTA.
-- **Direct downloads** for the installer and portable builds, plus a toggle that switches the primary buttons between both editions. VB-CABLE links to the official VB-Audio page.
+- **Direct downloads** for the installer and portable builds hosted on GitHub Releases, plus a toggle that switches the primary buttons between both editions. VB-CABLE links to the official VB-Audio page.
 - Fully responsive, including a snap-scrolling editions carousel on mobile.
 
 ## Testing
