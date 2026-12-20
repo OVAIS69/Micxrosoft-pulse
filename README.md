@@ -122,15 +122,14 @@ copy), run `npm run copy-downloads`; it copies both `.exe` files from `dist/` in
 
 ### Deploying to Vercel
 
-The repository is ready to deploy to Vercel as-is:
+The landing page lives in `site/`, so Vercel must use that folder as its project root:
 
 1. Import `OVAIS69/Micxrosoft-pulse` at [vercel.com/new](https://vercel.com/new).
-2. Leave **Root Directory** as the repository root — the included `vercel.json` installs and builds
-   the `site/` project and publishes `site/dist`.
-3. Deploy. Every push to `main` redeploys automatically.
+2. Click **Edit** next to **Root Directory** and select `site`.
+3. Vercel auto-detects **Vite** — Build Command `npm run build`, Output Directory `dist`, Install Command `npm install`. Deploy.
 
-Alternatively, set the Vercel project's **Root Directory** to `site`; Vercel auto-detects Vite,
-runs `npm run build` and serves `dist/`.
+Every push to `main` redeploys automatically. If the project was imported without a Root Directory, update
+**Settings → Build and Deployment → Root Directory** to `site` and redeploy.
 
 > Why aren't the `.exe` files served by Vercel? Each installer is over 100 MB — too large for a
 > normal GitHub commit and above Vercel's static file upload limit. They are hosted as GitHub
@@ -239,7 +238,6 @@ source ──► input ──┬─► dryGain ───────────
 ├─ docs/
 │  └─ screenshots/             README screenshots
 ├─ package.json                App scripts, Electron and electron-builder config
-├─ vercel.json                 One-click Vercel config for the site/ landing page
 └─ README.md
 ```
 
