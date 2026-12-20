@@ -1,0 +1,56 @@
+{
+  "name": "pulsefx",
+  "productName": "PulseFX",
+  "version": "1.0.0",
+  "description": "PulseFX — a free, open desktop sound enhancer and equalizer (an alternative to FxSound).",
+  "main": "main.js",
+  "author": "PulseFX",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "icon": "node scripts/make-icon.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win portable nsis"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.pulsefx.app",
+    "productName": "PulseFX",
+    "files": [
+      "main.js",
+      "preload.js",
+      "native/**/*",
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "PulseFX-${version}-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "PulseFX-${version}-setup.exe"
+    }
+  }
+}
