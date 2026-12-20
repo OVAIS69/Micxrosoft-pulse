@@ -93,6 +93,10 @@ This produces two artifacts in `dist/`:
 Prebuilt binaries are published on the [GitHub Releases](https://github.com/OVAIS69/Micxrosoft-pulse/releases/latest)
 page, which is also where the landing page's download buttons point.
 
+> **Which file do I need?** Only one — `PulseFX-1.0.0-setup.exe` (installer) **or**
+> `PulseFX-1.0.0-portable.exe` (portable). Both are the complete app. VB-CABLE is optional and
+> only needed for System Audio mode.
+
 Other useful scripts:
 
 | Command | Description |

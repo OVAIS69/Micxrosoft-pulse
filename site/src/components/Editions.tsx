@@ -18,7 +18,7 @@ const PLANS: Plan[] = [
     id: 'installer',
     tier: 'Installer',
     price: 'Free',
-    desc: 'The full PulseFX app, installed for you. Recommended for most people.',
+    desc: 'Install PulseFX on this PC. Complete app — pick this or Portable, not both.',
     features: [
       'Everything unlocked — no account, no upsells',
       '10-band EQ, 9 built-in presets and 5 effects',
@@ -33,7 +33,7 @@ const PLANS: Plan[] = [
     id: 'portable',
     tier: 'Portable',
     price: 'Free',
-    desc: 'One .exe. No setup. Your sound on any Windows PC.',
+    desc: 'The same complete app in one .exe — no setup. Alternative to the installer.',
     features: [
       'Runs straight from any folder or USB stick',
       'Same engine, presets and Pulse Pink theme',
@@ -47,9 +47,9 @@ const PLANS: Plan[] = [
   },
   {
     id: 'cable',
-    tier: 'VB-CABLE',
+    tier: 'VB-CABLE · optional',
     price: 'Free',
-    desc: 'The free virtual audio device that makes System Audio mode echo-free.',
+    desc: 'Only needed for System Audio mode. PulseFX works as a player without it.',
     features: [
       'By VB-Audio Software — free donationware',
       'Required only for System Audio mode',
@@ -153,6 +153,11 @@ export function Editions({ portable, onTogglePortable }: EditionsProps) {
           </motion.article>
         ))}
       </div>
+
+      <p className="relative z-10 mt-8 max-w-xl px-2 text-center text-xs leading-[1.6] text-white/45">
+        You only need <span className="text-white/75">one</span> PulseFX download — Installer and
+        Portable are the same app. VB-CABLE is optional and only required for System Audio mode.
+      </p>
 
       <div className="c3-toggle-wrap">
         <span
