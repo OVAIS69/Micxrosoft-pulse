@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "smoke": "electron . --smoke",
-    "icon": "node scripts/make-icon.js",
+    "icon": "node scripts/make-icon.js && node scripts/make-ico.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win portable nsis"
   },
@@ -32,6 +32,7 @@
       "output": "dist"
     },
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "portable",
@@ -49,7 +50,9 @@
     "nsis": {
       "oneClick": true,
       "allowToChangeInstallationDirectory": false,
-      "artifactName": "PulseFX-${version}-setup.exe"
+      "artifactName": "PulseFX-${version}-setup.exe",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
     }
   }
 }

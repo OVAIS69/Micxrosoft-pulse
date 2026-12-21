@@ -58,7 +58,7 @@ PulseFX makes everything your PC plays sound bigger, deeper and clearer. Load yo
 | Audio routing | Windows PowerShell 5.1 + in-memory C#/COM CoreAudio helper (`IPolicyConfig`) |
 | Landing page | React 18, TypeScript, Vite 6, Tailwind CSS 3, `motion/react`, `lucide-react` |
 | Packaging | electron-builder (NSIS one-click installer + portable `.exe`) |
-| Icon generation | Zero-dependency Node.js PNG generator (`scripts/make-icon.js`) |
+| Icon generation | Zero-dependency Node.js PNG/ICO generator (`scripts/make-icon.js`, `scripts/make-ico.js`) |
 
 ## Requirements
 
@@ -102,7 +102,7 @@ Other useful scripts:
 | --- | --- |
 | `npm start` | Launch PulseFX |
 | `npm run smoke` | Run the automated smoke test (see [Testing](#testing)) |
-| `npm run icon` | Regenerate the pink app icon at `assets/icon.png` |
+| `npm run icon` | Regenerate the pink app icons at `assets/icon.png` and `assets/icon.ico` |
 | `npm run pack` | Build an unpacked app into `dist/win-unpacked` |
 | `npm run dist` | Build the portable executable and NSIS installer |
 
@@ -227,9 +227,11 @@ source ──► input ──┬─► dryGain ───────────
 │  ├─ scripts/copy-downloads.mjs  Copies built installers into site/dist/downloads
 │  └─ public/                  Favicon
 ├─ scripts/
-│  └─ make-icon.js             Zero-dependency pink PNG icon generator
+│  ├─ make-icon.js             Zero-dependency pink PNG icon generator
+│  └─ make-ico.js              Converts icon.png into a Windows .ico
 ├─ assets/
-│  └─ icon.png                 Pulse Pink app icon
+│  ├─ icon.png                 Pulse Pink app icon
+│  └─ icon.ico                 Windows/NSIS icon
 ├─ docs/
 │  └─ screenshots/             README screenshots
 ├─ package.json                App scripts, Electron and electron-builder config
