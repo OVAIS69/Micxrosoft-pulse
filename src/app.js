@@ -165,6 +165,7 @@
     systemError: null,
     systemRoute: null,
     systemDetecting: false,
+    vbInstall: { status: 'idle', stage: '', percent: 0, message: '' },
   };
 
   const engine = new PulseEngine();
@@ -1361,18 +1362,68 @@
     const title = $('#system-title');
     const note = $('#system-note');
     const setup = $('#system-setup');
+    const systemCard = document.querySelector('.system-card');
+    const installBtn = $('#system-install-btn');
+    const installStatus = $('#system-install-status');
 
     const info = state.systemInfo;
     const hasCable = Boolean(info && info.ok && info.cable);
     const active = state.captureActive;
     const busy = state.captureBusy;
     const stopping = state.captureStopping;
-    const checking = state.systemDetecting && !active && !busy && !stopping;
+    const checking = state.systemDetecting && !info && !active && !busy && !stopping;
     const setupNeeded =
       !active && !busy && !stopping && !checking && Boolean(info && info.ok && !info.cable);
     updateSystemPolling(
       setupNeeded && state.mode === 'system' && !active && !busy && !stopping
     );
+
+    if (hasCable && state.vbInstall && state.vbInstall.status !== 'idle') {
+      state.vbInstall = { status: 'idle', stage: '', percent: 0, message: '' };
+    }
+    const vb = state.vbInstall || { status: 'idle', stage: '', percent: 0, message: '' };
+    const vbWorking = vb.status === 'working';
+
+    if (installBtn) {
+      installBtn.disabled = vbWorking;
+      if (vbWorking) {
+        if (vb.stage === 'downloading') {
+          installBtn.textContent = vb.percent ? `Downloading… ${vb.percent}%` : 'Downloading…';
+        } else if (vb.stage === 'extracting') installBtn.textContent = 'Unpacking…';
+        else if (vb.stage === 'verifying') installBtn.textContent = 'Verifying signature…';
+        else installBtn.textContent = 'Opening installer…';
+      } else if (vb.status === 'error') installBtn.textContent = 'Try again';
+      else if (vb.status === 'launched') installBtn.textContent = 'Open installer again';
+      else installBtn.textContent = 'Set up VB-CABLE';
+    }
+    if (installStatus) {
+      let statusMessage = '';
+      let tone = '';
+      if (vbWorking) {
+        if (vb.stage === 'downloading') {
+          statusMessage = vb.percent
+            ? `Downloading the official VB-CABLE package from vb-audio.com… ${vb.percent}%`
+            : 'Downloading the official VB-CABLE package from vb-audio.com…';
+        } else if (vb.stage === 'extracting') {
+          statusMessage = 'Unpacking the VB-CABLE package…';
+        } else if (vb.stage === 'verifying') {
+          statusMessage = "Verifying VB-Audio's digital signature…";
+        } else {
+          statusMessage = 'Opening the VB-CABLE installer…';
+        }
+      } else if (vb.status === 'launched') {
+        statusMessage =
+          'The VB-CABLE installer is open. Click Install Driver there, then come back — PulseFX detects the cable automatically. Reboot only if Windows asks.';
+        tone = 'ok';
+      } else if (vb.status === 'error') {
+        statusMessage = vb.message || 'Could not start the VB-CABLE setup.';
+        tone = 'warn';
+      }
+      installStatus.hidden = !statusMessage;
+      installStatus.textContent = statusMessage;
+      installStatus.classList.toggle('warn', tone === 'warn');
+      installStatus.classList.toggle('ok', tone === 'ok');
+    }
 
     orb.classList.toggle('live', active);
     status.classList.toggle('live', active);
@@ -1400,6 +1451,7 @@
       : `${ICON_POWER_ON}<span id="system-toggle-label">Start system audio</span>`;
 
     if (setup) setup.hidden = !setupNeeded;
+    if (systemCard) systemCard.classList.toggle('setup-mode', setupNeeded);
     title.textContent = 'Enhance everything on your PC';
 
     note.classList.remove('warn');
@@ -1426,8 +1478,8 @@
       }
       note.textContent = `Uses ${info.cable.name}. Starting switches Windows playback to the cable and plays enhanced audio on ${outName}; your default device is restored when you stop.`;
     } else if (setupNeeded) {
-      note.textContent =
-        'VB-CABLE is free (donationware). Install it once, then click Re-check — reboot only if the device does not appear.';
+      // The setup card already explains the one-time VB-CABLE installation.
+      note.textContent = '';
     } else {
       note.textContent = '';
     }
@@ -1650,6 +1702,28 @@
     }
   }
 
+  async function runVbCableSetup() {
+    if (state.vbInstall && state.vbInstall.status === 'working') return;
+    state.vbInstall = { status: 'working', stage: 'downloading', percent: 0, message: '' };
+    updateSystemUI();
+    try {
+      const res = await api.system.installVbCable();
+      if (res && res.ok) {
+        state.vbInstall = { status: 'launched', stage: 'launched', percent: 100, message: '' };
+        toast('VB-CABLE installer opened — click Install Driver, then return here', 'success', 5600);
+      } else {
+        const message = (res && res.error) || 'Could not start the VB-CABLE setup.';
+        state.vbInstall = { status: 'error', stage: '', percent: 0, message };
+        toast(`VB-CABLE setup: ${message}`, 'error', 5200);
+      }
+    } catch (err) {
+      const message = (err && err.message) || 'Could not start the VB-CABLE setup.';
+      state.vbInstall = { status: 'error', stage: '', percent: 0, message };
+      toast(`VB-CABLE setup: ${message}`, 'error', 5200);
+    }
+    updateSystemUI();
+  }
+
   function bindSystemView() {
     $('#system-toggle-btn').addEventListener('click', () => {
       if (state.captureBusy || state.captureStopping) return;
@@ -1658,13 +1732,29 @@
     });
     const installBtn = $('#system-install-btn');
     if (installBtn) {
-      installBtn.addEventListener('click', async () => {
+      installBtn.addEventListener('click', () => runVbCableSetup());
+    }
+    const manualBtn = $('#system-manual-btn');
+    if (manualBtn) {
+      manualBtn.addEventListener('click', async () => {
         try {
           const ok = await api.app.openExternal(VB_CABLE_URL);
           if (!ok) toast('Could not open the VB-CABLE website', 'error');
         } catch (_) {
           toast('Could not open the VB-CABLE website', 'error');
         }
+      });
+    }
+    if (api.system.onVbInstallProgress) {
+      api.system.onVbInstallProgress((progress) => {
+        if (!progress || !state.vbInstall || state.vbInstall.status !== 'working') return;
+        const nextStage = progress.stage || state.vbInstall.stage;
+        const nextPercent =
+          typeof progress.percent === 'number' ? progress.percent : state.vbInstall.percent;
+        if (nextStage === state.vbInstall.stage && nextPercent === state.vbInstall.percent) return;
+        state.vbInstall.stage = nextStage;
+        state.vbInstall.percent = nextPercent;
+        updateSystemUI();
       });
     }
     const recheckBtn = $('#system-recheck-btn');
@@ -2275,6 +2365,10 @@
         defaultEndpoint: state.systemInfo && state.systemInfo.default ? state.systemInfo.default.name : null,
         route: state.systemRoute,
         setupVisible: $('#system-setup') ? !$('#system-setup').hidden : false,
+        installButtonLabel: $('#system-install-btn')?.textContent || null,
+        installButtonDisabled: $('#system-install-btn')?.disabled ?? null,
+        installStatus: $('#system-install-status')?.textContent || null,
+        installStatusHidden: $('#system-install-status')?.hidden ?? null,
         toggleHidden: btn.hidden,
         toggleDisabled: btn.disabled,
         streamActive: Boolean(stream),

@@ -8,6 +8,7 @@ const {
   session,
   screen,
   shell,
+  net,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -20,6 +21,13 @@ const APP_NAME = 'PulseFX';
 const MIN_WIDTH = 1000;
 const MIN_HEIGHT = 660;
 const VB_CABLE_URL = 'https://vb-audio.com/Cable/';
+// Official VB-CABLE driver package linked from https://vb-audio.com/Cable/.
+// PulseFX never bundles the driver: it downloads the official package on
+// demand, verifies VB-Audio's Authenticode signature, then opens the installer.
+const VB_CABLE_PACK_URL = 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip';
+const VB_CABLE_ALLOWED_HOSTS = new Set(['vb-audio.com', 'www.vb-audio.com', 'download.vb-audio.com']);
+const VB_CABLE_SIGNER_RE = /BUREL VINCENT|VB[- ]?AUDIO/i;
+const VB_CABLE_MAX_BYTES = 64 * 1024 * 1024;
 
 // Keep automated smoke runs away from the real user settings / saved devices.
 if (SMOKE) {
@@ -397,6 +405,201 @@ function recoverPendingDefaultOnStartup() {
 }
 
 // ---------------------------------------------------------------------------
+// One-click VB-CABLE setup (download -> verify signature -> launch installer)
+// ---------------------------------------------------------------------------
+let vbInstallRunning = false;
+
+function sendVbInstallProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('system:vb-install-progress', payload);
+  }
+}
+
+async function downloadVbCablePackage(destPath, onProgress) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 180000);
+  try {
+    let res;
+    try {
+      res = await net.fetch(VB_CABLE_PACK_URL, {
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'PulseFX VB-CABLE setup' },
+      });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('The VB-CABLE download timed out. Check your connection and try again.');
+      }
+      throw new Error('Could not reach vb-audio.com to download VB-CABLE. Check your internet connection and try again.');
+    }
+    if (!res.ok) throw new Error(`The VB-CABLE download failed (HTTP ${res.status}).`);
+
+    let finalUrl;
+    try {
+      finalUrl = new URL(res.url || VB_CABLE_PACK_URL);
+    } catch {
+      throw new Error('The VB-CABLE download redirected to an invalid address.');
+    }
+    if (finalUrl.protocol !== 'https:' || !VB_CABLE_ALLOWED_HOSTS.has(finalUrl.hostname.toLowerCase())) {
+      throw new Error('The VB-CABLE download redirected to an unexpected host.');
+    }
+
+    const total = Number(res.headers.get('content-length')) || 0;
+    if (total > VB_CABLE_MAX_BYTES) throw new Error('The VB-CABLE package is larger than expected.');
+    if (!res.body) throw new Error('The VB-CABLE download returned no data.');
+
+    const out = fs.createWriteStream(destPath);
+    const reader = res.body.getReader();
+    let received = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > VB_CABLE_MAX_BYTES) throw new Error('The VB-CABLE package is larger than expected.');
+        if (!out.write(Buffer.from(value))) {
+          await new Promise((resolve, reject) => {
+            out.once('drain', resolve);
+            out.once('error', reject);
+          });
+        }
+        onProgress(received, total);
+      }
+      await new Promise((resolve, reject) => {
+        out.once('error', reject);
+        out.end(resolve);
+      });
+    } catch (err) {
+      out.destroy();
+      throw err;
+    }
+    return { bytes: received, total };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function extractZipPackage(zipPath, destDir) {
+  const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+  const script = [
+    "$ErrorActionPreference='Stop';",
+    `Expand-Archive -LiteralPath ${quote(zipPath)} -DestinationPath ${quote(destDir)} -Force;`,
+  ].join(' ');
+  const res = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { encoding: 'utf8', windowsHide: true, timeout: 60000 }
+  );
+  if (res.error) return { ok: false, error: res.error.message };
+  if (res.status !== 0) {
+    const detail = String(res.stderr || res.stdout || '').trim() || `PowerShell exited with code ${res.status}`;
+    return { ok: false, error: detail };
+  }
+  return { ok: true };
+}
+
+function verifyInstallerSignature(exePath) {
+  const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+  const script = [
+    "$ErrorActionPreference='Stop';",
+    `$sig = Get-AuthenticodeSignature -LiteralPath ${quote(exePath)};`,
+    "if ($null -eq $sig) { Write-Output 'STATUS=NoSignature'; exit 0 }",
+    "Write-Output ('STATUS=' + $sig.Status.ToString());",
+    "$cert = $sig.SignerCertificate;",
+    "if ($cert) { Write-Output ('SUBJECT=' + $cert.Subject); Write-Output ('THUMBPRINT=' + $cert.Thumbprint) }",
+  ].join(' ');
+  const res = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { encoding: 'utf8', windowsHide: true, timeout: 30000 }
+  );
+  if (res.error) return { ok: false, error: res.error.message };
+  const out = String(res.stdout || '').replace(/^\uFEFF/, '');
+  const status = (out.match(/^STATUS=(.+)$/m) || [])[1] || '';
+  const subject = (out.match(/^SUBJECT=(.+)$/m) || [])[1] || '';
+  if (status !== 'Valid') {
+    return {
+      ok: false,
+      error: `The downloaded installer's digital signature could not be verified (${status || 'unknown'}).`,
+      status,
+      subject,
+    };
+  }
+  if (!VB_CABLE_SIGNER_RE.test(subject)) {
+    return {
+      ok: false,
+      error: 'The downloaded installer is not signed by VB-Audio. Setup was cancelled.',
+      status,
+      subject,
+    };
+  }
+  return { ok: true, status, subject };
+}
+
+async function installVbCable() {
+  if (SMOKE && process.env.PULSEFX_SMOKE_VB_DRY_RUN !== '1') {
+    return { ok: false, error: 'VB-CABLE setup is disabled during smoke tests.' };
+  }
+  if (vbInstallRunning) {
+    return { ok: false, busy: true, error: 'VB-CABLE setup is already in progress.' };
+  }
+  vbInstallRunning = true;
+  const baseDir = path.join(app.getPath('temp'), 'PulseFX-vbcable-setup');
+  try {
+    try {
+      fs.rmSync(baseDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+    fs.mkdirSync(baseDir, { recursive: true });
+    const zipPath = path.join(baseDir, 'VBCABLE_Driver_Pack.zip');
+    const extractDir = path.join(baseDir, 'package');
+
+    sendVbInstallProgress({ stage: 'downloading', percent: 0 });
+    await downloadVbCablePackage(zipPath, (received, total) => {
+      const percent = total ? Math.min(100, Math.round((received / total) * 100)) : 0;
+      sendVbInstallProgress({ stage: 'downloading', percent });
+    });
+
+    sendVbInstallProgress({ stage: 'extracting', percent: 100 });
+    const extracted = extractZipPackage(zipPath, extractDir);
+    if (!extracted.ok) {
+      return { ok: false, error: `Could not unpack the VB-CABLE package: ${extracted.error}` };
+    }
+
+    const exePath = path.join(extractDir, 'VBCABLE_Setup_x64.exe');
+    if (!fs.existsSync(exePath)) {
+      return { ok: false, error: 'The VB-CABLE package did not contain VBCABLE_Setup_x64.exe.' };
+    }
+
+    sendVbInstallProgress({ stage: 'verifying', percent: 100 });
+    const signature = verifyInstallerSignature(exePath);
+    if (!signature.ok) return { ok: false, error: signature.error };
+
+    if (SMOKE && process.env.PULSEFX_SMOKE_VB_DRY_RUN === '1') {
+      return {
+        ok: true,
+        dryRun: true,
+        verified: true,
+        signer: signature.subject,
+        bytes: fs.statSync(zipPath).size,
+      };
+    }
+
+    sendVbInstallProgress({ stage: 'launching', percent: 100 });
+    const launchError = await shell.openPath(exePath);
+    if (launchError) {
+      return { ok: false, error: `Could not open the VB-CABLE installer: ${launchError}` };
+    }
+    return { ok: true, launched: true, signer: signature.subject };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || 'Could not set up VB-CABLE.' };
+  } finally {
+    vbInstallRunning = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Track helpers
 // ---------------------------------------------------------------------------
 function toTrack(filePath) {
@@ -651,6 +854,42 @@ async function runSmokeTest(win) {
           ? 'pulsefx-smoke-system-setup.png'
           : 'pulsefx-smoke-system.png'
       );
+      if (process.env.PULSEFX_SMOKE_NO_CABLE === '1' && process.env.PULSEFX_SMOKE_VB_DRY_RUN === '1') {
+        try {
+          const cardDeadline = Date.now() + 8000;
+          while (Date.now() < cardDeadline) {
+            const visible = await win.webContents.executeJavaScript(
+              "Boolean(document.getElementById('system-setup') && !document.getElementById('system-setup').hidden)"
+            );
+            if (visible) break;
+            await delay(200);
+          }
+          await win.webContents.executeJavaScript(
+            "document.getElementById('system-install-btn') && document.getElementById('system-install-btn').click()"
+          );
+          const deadline = Date.now() + 30000;
+          let setupState = null;
+          while (Date.now() < deadline) {
+            setupState = await win.webContents.executeJavaScript(`(() => {
+              const btn = document.getElementById('system-install-btn');
+              const status = document.getElementById('system-install-status');
+              return {
+                label: btn ? btn.textContent : null,
+                disabled: btn ? btn.disabled : null,
+                status: status ? status.textContent : null,
+                statusHidden: status ? status.hidden : null,
+                statusClass: status ? status.className : null,
+              };
+            })()`);
+            if (setupState && (setupState.label === 'Open installer again' || setupState.label === 'Try again')) break;
+            await delay(250);
+          }
+          console.log('[smoke] vb-cable setup dry run:', JSON.stringify(setupState));
+          await captureSmoke(win, 'pulsefx-smoke-vbcable-setup.png');
+        } catch (err) {
+          console.error('[smoke] vb-cable setup dry run failed:', err);
+        }
+      }
       const stopped = await win.webContents.executeJavaScript(
         'window.__pulsefxSmokeSystemStop ? window.__pulsefxSmokeSystemStop() : null'
       );
@@ -753,6 +992,7 @@ function registerIpc() {
   ipcMain.handle('system:detect', () => systemDetect());
   ipcMain.handle('system:activate', () => activateSystemAudio());
   ipcMain.handle('system:deactivate', () => deactivateSystemAudio());
+  ipcMain.handle('system:install-vb-cable', () => installVbCable());
 
   ipcMain.handle('files:open', async () => {
     if (!mainWindow) return [];

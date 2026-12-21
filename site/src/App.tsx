@@ -5,6 +5,7 @@ import { Hero, MenuBarStrip } from './components/Hero';
 import { AppMockup } from './components/AppMockup';
 import { FeatureGrid } from './components/FeatureGrid';
 import { FeatureSystem } from './components/FeatureSystem';
+import { HowToRun } from './components/HowToRun';
 import { LogoCloud } from './components/LogoCloud';
 import { Testimonials } from './components/Testimonials';
 import { Editions } from './components/Editions';
@@ -68,6 +69,7 @@ export default function App() {
         <AppMockup />
         <FeatureGrid />
         <FeatureSystem />
+        <HowToRun />
         <LogoCloud />
         <Testimonials />
         <Editions portable={portable} onTogglePortable={setPortable} />

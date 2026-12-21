@@ -40,7 +40,7 @@ PulseFX makes everything your PC plays sound bigger, deeper and clearer. Load yo
 | **Custom presets** | Save your own sound with one click and delete them any time. |
 | **Instant bypass** | Click the **Effects On** chip or press `B` to A/B your sound with a click-free crossfade. |
 | **Built-in music player** | Add files with the button or drag & drop, with queue, seek, shuffle, repeat (all / one), volume/mute and a live spectrum visualizer. |
-| **Echo-free System Audio** | Route any app on your PC through the free VB-CABLE virtual audio device, shape the sound, and hear only the enhanced copy on your speakers or headphones. No doubling, no feedback loop. |
+| **Echo-free System Audio** | Route any app on your PC through the free VB-CABLE virtual audio device, shape the sound, and hear only the enhanced copy on your speakers or headphones. No doubling, no feedback loop. PulseFX can download and launch VB-CABLE's official installer for you from inside the app. |
 | **Automatic device restore** | PulseFX remembers your Windows playback device and restores it on stop, mode switch, quit — or on the next launch after a crash. |
 | **Pulse Pink UI** | Custom frameless window, smooth animations, keyboard shortcuts, and settings remembered between sessions. |
 
@@ -64,9 +64,24 @@ PulseFX makes everything your PC plays sound bigger, deeper and clearer. Load yo
 
 - **Windows 10 or 11 (64-bit)** to run the app.
 - **Node.js 18+** and npm to build from source.
-- **VB-CABLE** (free donationware by VB-Audio Software) only if you want to use **System Audio** mode. It is **optional and not bundled** — download it from the official page: <https://vb-audio.com/Cable/>. PulseFX detects it automatically once installed.
+- **VB-CABLE** (free donationware by VB-Audio Software) only if you want to use **System Audio** mode. It is **optional and not bundled** — open the **System Audio** tab in PulseFX and click **Set up VB-CABLE** to download the official package from <https://vb-audio.com/Cable/> and launch its installer (PulseFX verifies VB-Audio's digital signature first). PulseFX detects the cable automatically once installed.
 
 ## Getting started
+
+### Run the installed app (Windows)
+
+1. Download `PulseFX-1.0.0-setup.exe` from the [latest release](https://github.com/OVAIS69/Micxrosoft-pulse/releases/latest) (or use the download button on the landing page). Prefer no installation? Use `PulseFX-1.0.0-portable.exe` instead.
+2. Run the installer — it is a one-click install with no options and creates **PulseFX** shortcuts on your desktop and in the Start Menu.
+3. Open **PulseFX** from the desktop shortcut or Start Menu.
+4. **Player mode:** click **+ Add files** (or drag & drop audio files) and pick a preset. Everything works immediately — no extra components.
+5. **System Audio mode (optional):**
+   1. Open the **System Audio** tab and click **Set up VB-CABLE**.
+   2. PulseFX downloads the official VB-CABLE package from `download.vb-audio.com`, verifies VB-Audio's digital signature, and opens the installer.
+   3. Approve the Windows permission prompt (UAC), click **Install Driver** in the VB-CABLE installer, and reboot only if Windows asks.
+   4. Return to PulseFX — the cable is detected automatically (or click **Re-check**), the status changes to **Ready**, and you can press **Start system audio**.
+   5. Press **Stop capturing** (or close PulseFX) to restore your normal playback device.
+
+### Run from source
 
 ```bash
 git clone https://github.com/OVAIS69/Micxrosoft-pulse.git
@@ -87,7 +102,7 @@ npm run dist
 
 This produces two artifacts in `dist/`:
 
-- `PulseFX-1.0.0-setup.exe` — NSIS installer with **one-click install**; creates desktop and Start Menu shortcuts. System Audio mode requires the optional VB-CABLE driver, which is not bundled — PulseFX links to the official VB-Audio download and detects it automatically once installed.
+- `PulseFX-1.0.0-setup.exe` — NSIS installer with **one-click install**; creates desktop and Start Menu shortcuts. System Audio mode requires the optional VB-CABLE driver, which is not bundled — PulseFX downloads the official package from VB-Audio, verifies its signature, launches the installer, and detects the cable automatically once installed.
 
 - `PulseFX-1.0.0-portable.exe` — single-file portable build, no installation required. Same engine, presets and Pulse Pink theme. Runs from any folder or USB stick. No shortcuts are created.
 
@@ -151,9 +166,12 @@ Supported formats: MP3, WAV, FLAC, OGG/Opus, M4A/AAC and WebM audio.
 ### System Audio mode
 
 1. Switch to the **System Audio** tab at the top.
-2. The first time, install the free **VB-CABLE** virtual audio device: click **Get VB-CABLE** (opens <https://vb-audio.com/Cable/>) or download it yourself. Extract the zip, run `VBCABLE_Setup_x64.exe` as administrator, click **Install Driver**, then reboot if Windows asks you to.
-3. Return to PulseFX — it checks for VB-CABLE automatically, or click **Re-check** — the status should change to **Ready**. Then press **Start system audio**.
-4. Press **Stop capturing** (or simply close PulseFX) to return Windows to your normal playback device.
+2. Click **Set up VB-CABLE**. PulseFX downloads the official VB-CABLE package from `download.vb-audio.com`, verifies VB-Audio's digital signature, and opens `VBCABLE_Setup_x64.exe`.
+3. Approve the Windows UAC prompt, click **Install Driver** in the VB-CABLE installer, and reboot only if Windows asks.
+4. Return to PulseFX — it checks for VB-CABLE automatically (every 2.5 seconds and whenever the window regains focus), or click **Re-check** — the status changes to **Ready**. Then press **Start system audio**.
+5. Press **Stop capturing** (or simply close PulseFX) to return Windows to your normal playback device.
+
+If the automatic download fails (for example, no internet connection), click **Download manually** to open <https://vb-audio.com/Cable/> and install VB-CABLE yourself. PulseFX detects it automatically once installed.
 
 #### How echo-free routing works
 
@@ -202,7 +220,7 @@ source ──► input ──┬─► dryGain ───────────
 
 - **Renderer** (`src/engine.js`) builds the Web Audio graph once in an `AudioContext`. Sources are either a `<audio>` element (`MediaElementAudioSourceNode`) for local files or a `MediaStreamAudioSourceNode` from the VB-CABLE capture stream. Parameter changes are smoothed with `setTargetAtTime`, and the dry/wet crossfade provides click-free bypass. `setOutputDevice` uses `AudioContext.setSinkId` to send processed system audio to a chosen physical output while the Windows default is the cable.
 - **UI** (`src/app.js`, `src/index.html`, `src/styles.css`, `src/presets.js`) manages presets, EQ/effect controls, the playlist and player transport, the live spectrum visualizer, settings and the System Audio workflow.
-- **Main process** (`main.js`) owns the frameless window, the JSON settings store (`%APPDATA%/PulseFX/settings.json`), file dialogs, permission handlers (`media`, `speaker-selection`) and the System Audio routing IPC. It runs `native/audio-devices.ps1` with Windows PowerShell 5.1 to enumerate CoreAudio endpoints and switch the Windows default playback device, and keeps a `pendingRestore` record so an unclean shutdown is recovered on the next launch.
+- **Main process** (`main.js`) owns the frameless window, the JSON settings store (`%APPDATA%/PulseFX/settings.json`), file dialogs, permission handlers (`media`, `speaker-selection`) and the System Audio routing IPC. It runs `native/audio-devices.ps1` with Windows PowerShell 5.1 to enumerate CoreAudio endpoints and switch the Windows default playback device, and keeps a `pendingRestore` record so an unclean shutdown is recovered on the next launch. For System Audio setup it downloads the official VB-CABLE package from `download.vb-audio.com`, extracts it, verifies the installer's Authenticode signature with `Get-AuthenticodeSignature`, and only then opens the installer.
 - **Audio helper** (`native/audio-devices.ps1`) is a self-contained C#/COM helper compiled in memory with `Add-Type` on each run — no extra modules or toolchain needed. It lists active render/capture endpoints and calls `IPolicyConfig::SetDefaultEndpoint` for the console, multimedia and communications roles. The main process copies it to `%APPDATA%/PulseFX/` at runtime so it works from inside the packaged `app.asar`.
 - **Preload** (`preload.js`) exposes a minimal, context-isolated API (`window.pulse`) for window controls, settings, files and system-audio routing.
 
@@ -242,7 +260,7 @@ The `site/` project is a premium, dark, motion-driven landing page for **Micxros
 
 - Fixed looping background video with liquid-glass panels, animated gradient headline and noise-filtered typography.
 - Interactive workspace mockup of the PulseFX desktop app — switch presets to see the equalizer and effects animate.
-- Sections for features, echo-free System Audio, compatibility, testimonials, editions and final download CTA.
+- Sections for features, echo-free System Audio, compatibility, testimonials, a step-by-step **How to run** guide, editions and final download CTA.
 - **Direct downloads** for the installer and portable builds hosted on GitHub Releases, plus a toggle that switches the primary buttons between both editions. VB-CABLE links to the official VB-Audio page.
 - Fully responsive, including a snap-scrolling editions carousel on mobile.
 
@@ -255,12 +273,13 @@ Environment flags:
 | Variable | Effect |
 | --- | --- |
 | `PULSEFX_SMOKE_NO_CABLE=1` | Skip the VB-CABLE route and test the setup screen instead |
+| `PULSEFX_SMOKE_VB_DRY_RUN=1` | With `PULSEFX_SMOKE_NO_CABLE=1`, exercise the VB-CABLE download + signature verification without launching the installer |
 | `PULSEFX_SMOKE_QUIT_LIVE=1` | Quit while System Audio is active to verify recovery on next launch |
 
 ## Limitations
 
 - PulseFX is an application-level enhancer, not a kernel audio driver/APO, so local music is enhanced inside the built-in player and other apps' audio through System Audio mode.
-- System Audio mode requires the free VB-CABLE virtual audio device to be installed.
+- System Audio mode requires the free VB-CABLE virtual audio device. PulseFX can download, verify and launch the official installer for you, but does not bundle or redistribute the driver.
 - Apps pinned to a non-default output device, exclusive-mode audio, and audio played while PulseFX is not running are not enhanced.
 - Music streaming services with DRM-protected output may still be captured by the cable (it is a device-level capture), but protected-content policies vary by service.
 - Packet-loss/echo-cancellation style processing and multi-device routing are out of scope.

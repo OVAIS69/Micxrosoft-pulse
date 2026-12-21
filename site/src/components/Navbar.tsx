@@ -6,7 +6,7 @@ import { DownloadButton, LogoMark } from './Brand';
 const links = [
   { label: 'Features', href: '#features' },
   { label: 'System Audio', href: '#system' },
-  { label: 'Workspace', href: '#workspace' },
+  { label: 'How to run', href: '#how-to-run' },
   { label: 'Editions', href: '#editions' },
   { label: 'Download', href: '#download' },
 ];

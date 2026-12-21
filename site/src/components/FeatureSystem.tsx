@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
 import { SectionEyebrow } from './Brand';
 
-const CHIPS = ['No echo', 'No feedback loop', 'Auto device restore', 'Works with any app'];
+const CHIPS = ['No echo', 'No feedback loop', 'Auto device restore', 'One-click VB-CABLE setup'];
 
 const CHAIN = [
   {
@@ -66,9 +66,10 @@ export function FeatureSystem() {
             ))}
           </div>
           <p className="mt-6 max-w-sm text-xs leading-[1.6] text-white/35">
-            Stopping the capture, switching back to the Player, or quitting PulseFX restores
-            your previous Windows playback device. Even after a crash, the next launch puts
-            it back.
+            In the System Audio tab, click <span className="text-white/60">Set up VB-CABLE</span> —
+            PulseFX downloads the official package from vb-audio.com, verifies VB-Audio's
+            signature and opens the installer. Stopping the capture, switching back to the
+            Player, or quitting PulseFX restores your previous Windows playback device.
           </p>
         </motion.div>
 

@@ -259,17 +259,19 @@
             <div class="system-setup" id="system-setup" hidden>
               <div class="system-setup-head">
                 <strong>One-time setup: install VB-CABLE</strong>
-                <span>Free virtual audio device by VB-Audio Software · www.vb-cable.com</span>
+                <span>Free virtual audio device by VB-Audio Software · www.vb-audio.com</span>
               </div>
               <ol class="system-setup-steps">
-                <li>Download the VB-CABLE driver package from <strong>vb-audio.com/Cable</strong>.</li>
-                <li>Extract it, right-click <strong>VBCABLE_Setup_x64.exe</strong> and choose <strong>Run as administrator</strong>, then install and reboot.</li>
-                <li>Return here, click <strong>Re-check</strong>, then <strong>Start system audio</strong>.</li>
+                <li>Click <strong>Set up VB-CABLE</strong> — PulseFX downloads the official package from <strong>vb-audio.com</strong> and verifies VB-Audio's digital signature.</li>
+                <li>Approve the Windows permission prompt (UAC), then click <strong>Install Driver</strong> in the VB-CABLE installer. Reboot only if Windows asks.</li>
+                <li>Return here — PulseFX detects the cable automatically (or click <strong>Re-check</strong>), then press <strong>Start system audio</strong>.</li>
               </ol>
               <div class="system-setup-actions">
-                <button class="primary-btn small" id="system-install-btn" type="button">Get VB-CABLE</button>
+                <button class="primary-btn small" id="system-install-btn" type="button">Set up VB-CABLE</button>
                 <button class="ghost-btn" id="system-recheck-btn" type="button">Re-check</button>
+                <button class="ghost-btn" id="system-manual-btn" type="button">Download manually</button>
               </div>
+              <p class="system-install-status" id="system-install-status" hidden></p>
             </div>
 
             <p class="system-note" id="system-note"></p>

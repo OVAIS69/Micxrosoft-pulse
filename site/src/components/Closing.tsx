@@ -84,6 +84,9 @@ export function Footer() {
           <a href="#system" className="transition-colors hover:text-white">
             System Audio
           </a>
+          <a href="#how-to-run" className="transition-colors hover:text-white">
+            How to run
+          </a>
           <a href="#editions" className="transition-colors hover:text-white">
             Editions
           </a>
@@ -94,8 +97,9 @@ export function Footer() {
       </div>
       <div className="mx-auto max-w-6xl px-6 pb-10 text-[11px] leading-[1.6] text-white/30">
         Built with Electron and the Web Audio API. System Audio mode uses VB-CABLE by
-        VB-Audio Software (www.vb-cable.com), downloaded separately and not bundled with
-        PulseFX. PulseFX is an independent desktop sound enhancer.
+        VB-Audio Software (www.vb-audio.com), downloaded on demand from VB-Audio by the
+        in-app setup button and not bundled with PulseFX. PulseFX is an independent desktop
+        sound enhancer.
       </div>
     </footer>
   );

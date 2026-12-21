@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('pulse', {
     detect: () => ipcRenderer.invoke('system:detect'),
     activate: () => ipcRenderer.invoke('system:activate'),
     deactivate: () => ipcRenderer.invoke('system:deactivate'),
+    installVbCable: () => ipcRenderer.invoke('system:install-vb-cable'),
+    onVbInstallProgress: (callback) => {
+      const listener = (_event, progress) => callback(progress);
+      ipcRenderer.on('system:vb-install-progress', listener);
+      return () => ipcRenderer.removeListener('system:vb-install-progress', listener);
+    },
   },
   files: {
     open: () => ipcRenderer.invoke('files:open'),

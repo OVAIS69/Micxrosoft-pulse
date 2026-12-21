@@ -54,8 +54,8 @@ const PLANS: Plan[] = [
     features: [
       'By VB-Audio Software — free donationware',
       'Required only for System Audio mode',
-      'Not bundled with PulseFX — official download',
-      'One-time driver install, then click Re-check',
+      'Not bundled — PulseFX downloads the official package and verifies its signature',
+      'One-click "Set up VB-CABLE" inside the System Audio tab',
       'Works with any app on your default device',
     ],
     cta: 'Get VB-CABLE',
