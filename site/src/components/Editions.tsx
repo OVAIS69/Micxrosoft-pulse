@@ -18,14 +18,14 @@ const PLANS: Plan[] = [
     id: 'installer',
     tier: 'Installer',
     price: 'Free',
-    desc: 'Install PulseFX on this PC with System Audio mode option. Complete app — includes optional VB-CABLE virtual audio driver that enhances Spotify, browsers, and games. Creates desktop and Start Menu shortcuts.',
+    desc: 'Install PulseFX on this PC with one-click setup. Complete app — pick this or Portable, not both.',
     features: [
       'Everything unlocked — no account, no upsells',
       '10-band EQ, 9 built-in presets and 5 effects',
       'Built-in music player and echo-free System Audio',
       'Desktop and Start Menu shortcuts',
       'Windows 10 / 11 · 64-bit · ~116 MB',
-      'Optional VB-CABLE virtual audio driver included during install',
+      'VB-CABLE optional for System Audio (link inside app)',
     ],
     cta: 'Download installer',
     href: DOWNLOAD_SETUP,
@@ -50,7 +50,7 @@ const PLANS: Plan[] = [
     id: 'cable',
     tier: 'VB-CABLE · optional',
     price: 'Free',
-    desc: 'Only needed for System Audio mode. PulseFX works as a player without it. Can be installed during PulseFX setup or downloaded separately from vb-audio.com.',
+    desc: 'Only needed for System Audio mode. PulseFX works as a player without it.',
     features: [
       'By VB-Audio Software — free donationware',
       'Required only for System Audio mode',
@@ -157,9 +157,8 @@ export function Editions({ portable, onTogglePortable }: EditionsProps) {
 
       <p className="relative z-10 mt-8 max-w-xl px-2 text-center text-xs leading-[1.6] text-white/45">
         You only need <span className="text-white/75">one</span> PulseFX download — Installer and
-        Portable are the same app. Installer optionally includes VB-CABLE (for System Audio mode),<br/>
-        and both create desktop + Start Menu shortcuts. VB-CABLE is optional and only required
-        for enhancing system audio (Spotify, browsers, games).
+        Portable are the same app. The Installer creates desktop + Start Menu shortcuts.
+        VB-CABLE is optional and only required for System Audio mode.
       </p>
 
       <div className="c3-toggle-wrap">

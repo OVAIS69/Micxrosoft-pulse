@@ -44,7 +44,6 @@ export function Hero({ downloadHref }: HeroProps) {
         Micxrosoft PulseFX is the studio-grade sound enhancer for Windows. It turns
         everything your PC plays — music, games, videos, calls — into a wider, deeper,
         clearer signal with a 10-band EQ, five one-knob effects and echo-free system audio.
-        Installer optionally includes VB-CABLE virtual audio driver for System Audio mode.
       </motion.p>
 
       <motion.div
