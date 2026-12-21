@@ -171,6 +171,7 @@
   let audio = null;
   let mediaConnected = false;
   let saveTimer = null;
+  let systemPollTimer = null;
   let theme = THEMES[0];
 
   // ------------------------------------------------------------------------
@@ -1338,6 +1339,20 @@
     return state.systemInfo;
   }
 
+  function updateSystemPolling(shouldPoll) {
+    if (shouldPoll) {
+      if (systemPollTimer) return;
+      systemPollTimer = setInterval(() => {
+        if (state.mode !== 'system' || state.systemDetecting) return;
+        if (state.captureActive || state.captureBusy || state.captureStopping) return;
+        refreshSystemInfo({ force: true });
+      }, 2500);
+    } else if (systemPollTimer) {
+      clearInterval(systemPollTimer);
+      systemPollTimer = null;
+    }
+  }
+
   function updateSystemUI() {
     const orb = $('#system-orb');
     const status = $('#system-status');
@@ -1355,6 +1370,9 @@
     const checking = state.systemDetecting && !active && !busy && !stopping;
     const setupNeeded =
       !active && !busy && !stopping && !checking && Boolean(info && info.ok && !info.cable);
+    updateSystemPolling(
+      setupNeeded && state.mode === 'system' && !active && !busy && !stopping
+    );
 
     orb.classList.toggle('live', active);
     status.classList.toggle('live', active);
@@ -1653,6 +1671,12 @@
     if (recheckBtn) {
       recheckBtn.addEventListener('click', () => refreshSystemInfo({ force: true }));
     }
+    window.addEventListener('focus', () => {
+      if (state.mode === 'system') refreshSystemInfo();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.mode === 'system') refreshSystemInfo();
+    });
   }
 
   // ------------------------------------------------------------------------

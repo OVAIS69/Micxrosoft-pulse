@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Micxrosoft PulseFX — Hinglish Explainer Reel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0a0810;
+    color: #fff;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #stage {
+    position: relative;
+    height: 100vh;
+    aspect-ratio: 9 / 16;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+  }
+  canvas { width: 100%; height: 100%; display: block; background: #0b0910; }
+  #hud {
+    position: fixed;
+    bottom: 20px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; align-items: center;
+    background: rgba(16, 12, 22, 0.88);
+    border: 1px solid rgba(255,255,255,0.16);
+    padding: 8px 14px; border-radius: 999px; font-size: 13px;
+    z-index: 20;
+  }
+  #hud button {
+    background: #ff2d87; color: #fff; border: none; border-radius: 999px;
+    padding: 6px 16px; font-weight: 700; cursor: pointer; font-size: 13px;
+  }
+  #hud span { color: rgba(255,255,255,0.7); font-variant-numeric: tabular-nums; }
+  body.render-mode #hud { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1080" height="1920"></canvas></div>
+<div id="hud">
+  <button id="playBtn">▶ Play Explainer (32s)</button>
+  <span id="timeLabel">0.0 / 32.0s</span>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 1080;
+  const H = 1920;
+  const DURATION = 32.0;
+  const BPM = 120;
+  const BEAT = 60 / BPM;
+  const params = new URLSearchParams(location.search);
+  const RENDER_MODE = params.get('render') === '1';
+  if (RENDER_MODE) document.body.classList.add('render-mode');
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const timeLabel = document.getElementById('timeLabel');
+  const playBtn = document.getElementById('playBtn');
+
+  const PINK = '#ff2d87';
+  const PINK_SOFT = '#ff6aad';
+  const VIOLET = '#7c3aed';
+  const INK = '#12121a';
+  const MUTED = '#646478';
+  const GREEN = '#16a34a';
+  const RED = '#ef4444';
+
+  // Assets
+  const ASSETS = { icon: null, app: null, landing: null };
+  function loadImg(src) {
+    return new Promise((res) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => res(null);
+      img.src = src;
+    });
+  }
+  const assetsReady = Promise.all([
+    loadImg('../assets/icon.png'),
+    loadImg('../docs/screenshots/app.png'),
+    loadImg('../docs/screenshots/landing.png'),
+  ]).then(([icon, app, landing]) => {
+    ASSETS.icon = icon;
+    ASSETS.app = app;
+    ASSETS.landing = landing;
+  });
+
+  // Real PulseFX presets from src/presets.js
+  const EQ_LABELS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+  const EQ_CURVES = [
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [2, 1.5, 1, 0, -0.5, 0.5, 1.5, 2, 2.5, 2],
+    [6, 5, 3, 1, 0, 0, 0, 0, 0, 0],
+    [5, 4, 2, 0, -1, 1, 2, 3, 4, 4],
+  ];
+
+  // Helpers
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+  const easeOutQuint = (x) => 1 - Math.pow(1 - x, 5);
+  const easeInCubic = (x) => x * x * x;
+  const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const easeOutBack = (x) => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  };
+
+  function rr(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function kickEnv(t) {
+    const ph = (t % BEAT) / BEAT;
+    return Math.exp(-ph * 7.2);
+  }
+
+  // Dark vs light canvas mode helper
+  function isDarkBlend(t) {
+    // Dark on: 0..1.0, 20.8..24.8, 27.8..32.0
+    if (t < 1.0) return 1 - easeInOutCubic(seg(t, 0.55, 1.05));
+    if (t >= 20.5 && t < 25.1) {
+      return easeInOutCubic(seg(t, 20.5, 20.95)) * (1 - easeInOutCubic(seg(t, 24.6, 25.05)));
+    }
+    if (t >= 27.55) return easeInOutCubic(seg(t, 27.55, 28.0));
+    return 0;
+  }
+
+  // Draw rich mixed normal + italic-accent headline centered
+  function drawRichLine(parts, cx, y, size, alpha = 1, rise = 0) {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.textBaseline = 'middle';
+    let totalW = 0;
+    const widths = parts.map((p) => {
+      ctx.font = p.italic
+        ? `italic 800 ${size}px "Segoe UI", system-ui, sans-serif`
+        : `${p.weight || 800} ${size}px "Segoe UI", system-ui, sans-serif`;
+      const w = ctx.measureText(p.text).width;
+      totalW += w;
+      return w;
+    });
+    let x = cx - totalW / 2;
+    ctx.textAlign = 'left';
+    parts.forEach((p, i) => {
+      ctx.font = p.italic
+        ? `italic 800 ${size}px "Segoe UI", system-ui, sans-serif`
+        : `${p.weight || 800} ${size}px "Segoe UI", system-ui, sans-serif`;
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, x, y + rise);
+      x += widths[i];
+    });
+    ctx.restore();
+  }
+
+  // Signature numbered chapter pill (top-left, exact reference style!)
+  function drawChapterBadge(num, label, progress, dark = false) {
+    if (progress <= 0.001) return;
+    const e = easeOutBack(clamp(progress));
+    ctx.save();
+    ctx.globalAlpha *= clamp(progress * 2);
+    ctx.translate(82, 168);
+    ctx.scale(lerp(0.85, 1, clamp(e, 0, 1.05)), lerp(0.85, 1, clamp(e, 0, 1.05)));
+
+    // Number pill
+    ctx.shadowColor = 'rgba(255,45,135,0.32)';
+    ctx.shadowBlur = 16;
+    rr(0, -28, 56, 56, 16);
+    ctx.fillStyle = PINK;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(num), 28, 1);
+
+    ctx.font = '800 38px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = dark ? '#ffffff' : INK;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, 78, 1);
+
+    ctx.restore();
+  }
+
+  // macOS-style window card (white or dark)
+  function drawWindow(x, y, w, h, title, dark = false, r = 30) {
+    ctx.save();
+    ctx.shadowColor = dark ? 'rgba(0,0,0,0.65)' : 'rgba(22, 14, 42, 0.12)';
+    ctx.shadowBlur = dark ? 70 : 54;
+    ctx.shadowOffsetY = dark ? 24 : 18;
+    rr(x, y, w, h, r);
+    ctx.fillStyle = dark ? '#13121b' : '#ffffff';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    rr(x, y, w, h, r);
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.12)' : 'rgba(18,18,30,0.09)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Header bar
+    const hh = 64;
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y + hh);
+    ctx.lineTo(x + w - 2, y + hh);
+    ctx.strokeStyle = dark ? 'rgba(255,255,255,0.08)' : 'rgba(18,18,30,0.07)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Traffic lights
+    const dots = ['#ff5f57', '#febc2e', '#28c840'];
+    dots.forEach((c, i) => {
+      ctx.beginPath();
+      ctx.arc(x + 32 + i * 24, y + hh / 2, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = c;
+      ctx.fill();
+    });
+
+    if (title) {
+      ctx.font = '600 22px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = dark ? 'rgba(255,255,255,0.48)' : 'rgba(18,18,30,0.42)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, x + w / 2, y + hh / 2 + 1);
+    }
+    ctx.restore();
+  }
+
+  // Minimal icon vector renderer for the 5 PulseFX superpowers
+  function drawMiniIcon(kind, cx, cy, s, color) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 3.8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (kind === 'eq') {
+      [-0.56, 0, 0.56].forEach((ox, idx) => {
+        const px = cx + ox * s;
+        ctx.beginPath(); ctx.moveTo(px, cy - s * 0.65); ctx.lineTo(px, cy + s * 0.65); ctx.stroke();
+        const ky = cy + (idx === 0 ? -0.25 : idx === 1 ? 0.25 : -0.4) * s;
+        ctx.beginPath(); ctx.arc(px, ky, 7, 0, Math.PI * 2); ctx.fill();
+      });
+    } else if (kind === 'bass') {
+      ctx.beginPath(); ctx.arc(cx, cy, s * 0.66, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, s * 0.3, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'clarity') {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s * 0.72); ctx.quadraticCurveTo(cx + 5, cy - 5, cx + s * 0.72, cy);
+      ctx.quadraticCurveTo(cx + 5, cy + 5, cx, cy + s * 0.72);
+      ctx.quadraticCurveTo(cx - 5, cy + 5, cx - s * 0.72, cy);
+      ctx.quadraticCurveTo(cx - 5, cy - 5, cx, cy - s * 0.72);
+      ctx.stroke();
+    } else if (kind === 'surround') {
+      ctx.beginPath(); ctx.arc(cx, cy + 2, s * 0.34, Math.PI, 0); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy + 2, s * 0.66, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy + 12, 6, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'system') {
+      rr(cx - s * 0.64, cy - s * 0.46, s * 1.28, s * 0.86, 10);
+      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - s * 0.3, cy + s * 0.6); ctx.lineTo(cx + s * 0.3, cy + s * 0.6); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Persistent Minimal PulseFX Soundwave Mascot Card (bottom center!)
+  // ---------------------------------------------------------------------------
+  function drawMascotCard(t, dark) {
+    const pop = easeOutBack(seg(t, 0.12, 0.7));
+    const cw = 266, ch = 304;
+    const cx = W / 2, cy = 1585;
+    const kick = kickEnv(t);
+    const activeSpeak = t >= 1.0 && t < 31.4;
+    const energy = activeSpeak ? (0.45 + 0.55 * Math.abs(Math.sin(t * 9.5))) : 0.18;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(lerp(0.6, 1, clamp(pop, 0, 1.08)), lerp(0.6, 1, clamp(pop, 0, 1.08)));
+
+    // Soft purple-pink ambient glow matching reference card
+    ctx.save();
+    ctx.shadowColor = dark ? 'rgba(168, 85, 247, 0.52)' : 'rgba(124, 58, 237, 0.34)';
+    ctx.shadowBlur = 46;
+    ctx.shadowOffsetY = 12;
+
+    rr(-cw / 2, -ch / 2, cw, ch, 40);
+    const bg = ctx.createLinearGradient(-cw / 2, -ch / 2, cw / 2, ch / 2);
+    bg.addColorStop(0, '#9d4edd');
+    bg.addColorStop(0.5, '#7c3aed');
+    bg.addColorStop(1, '#ff2d87');
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle inner rim highlight
+    rr(-cw / 2 + 2, -ch / 2 + 2, cw - 4, ch - 4, 38);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Subtle top light sheen inside card
+    ctx.save();
+    rr(-cw / 2, -ch / 2, cw, ch, 40);
+    ctx.clip();
+    const sheen = ctx.createRadialGradient(0, -ch * 0.45, 10, 0, -ch * 0.45, 220);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.32)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-cw / 2, -ch / 2, cw, ch);
+
+    // Subtle concentric audio ring pulsing behind mascot
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, -4, 78 + kick * 20, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Minimal PulseFX Soundwave Mascot (5 bouncing white bars + blinking eyes!)
+    const bob = Math.sin(t * 6.0) * 4 - kick * 6;
+    ctx.translate(0, bob);
+
+    const barHeights = [54, 96, 134, 96, 54];
+    const barGap = 32;
+    barHeights.forEach((baseH, i) => {
+      const wave = 1 + (Math.sin(t * 10 + i * 1.1) * 0.14 + kick * 0.14) * energy;
+      const bh = baseH * wave;
+      const bx = (i - 2) * barGap;
+      rr(bx - 10, -bh / 2 - 4, 20, bh, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    });
+
+    // Cute blinking eyes right on bars 1 and 3 (gives personality without clutter!)
+    const blinkCycle = t % 3.6;
+    const isBlinking = blinkCycle > 3.42;
+    const lookX = Math.sin(t * 1.3) * 2.2;
+    [-32, 32].forEach((ex) => {
+      ctx.fillStyle = '#3b1557';
+      if (isBlinking) {
+        rr(ex - 6 + lookX, -14, 12, 3.5, 2);
+      } else {
+        rr(ex - 5 + lookX, -20, 10, 15, 5);
+      }
+      ctx.fill();
+    });
+
+    // Tiny subtle brand label bottom inside card
+    ctx.font = '700 18px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PULSEFX', 0, ch / 2 - 34);
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Kinetic Hinglish Captions above mascot card (exact reference rhythm!)
+  // ---------------------------------------------------------------------------
+  const CAPTIONS = [
+    { a: 1.0, b: 2.55, parts: [{ text: 'Mehenge headphones bhi' }] },
+    { a: 2.55, b: 4.2, parts: [{ text: 'flat lag rahe', hi: true }, { text: ' hain?' }] },
+    { a: 4.2, b: 5.75, parts: [{ text: 'Bas ek app —' }] },
+    { a: 5.75, b: 7.2, parts: [{ text: 'Micxrosoft ', hi: false }, { text: 'PulseFX.', hi: true }] },
+    { a: 7.2, b: 9.5, parts: [{ text: 'Pehla: ' }, { text: '10-band EQ.', hi: true }] },
+    { a: 9.5, b: 12.0, parts: [{ text: 'Seedha ' }, { text: 'studio sound.', hi: true }] },
+    { a: 12.0, b: 14.3, parts: [{ text: 'Doosra: Ek click,' }] },
+    { a: 14.3, b: 16.8, parts: [{ text: 'deep bass ', hi: true }, { text: 'aur clarity.' }] },
+    { a: 16.8, b: 18.8, parts: [{ text: 'Teesra: 2.6× wide' }] },
+    { a: 18.8, b: 20.8, parts: [{ text: 'surround stage.', hi: true }] },
+    { a: 20.8, b: 22.8, parts: [{ text: 'Chautha: Har app —' }] },
+    { a: 22.8, b: 24.8, parts: [{ text: 'bina echo ', hi: true }, { text: 'ke live.' }] },
+    { a: 24.8, b: 26.3, parts: [{ text: 'Ye reel abhi' }] },
+    { a: 26.3, b: 27.8, parts: [{ text: 'save kar lo', hi: true }, { text: '!' }] },
+    { a: 27.8, b: 29.8, parts: [{ text: 'Comment ' }, { text: '"PULSE"', hi: true }, { text: ' karo,' }] },
+    { a: 29.8, b: 32.0, parts: [{ text: 'link DM ', hi: true }, { text: 'kar dunga.' }] },
+  ];
+
+  function drawCaption(t, dark) {
+    const c = CAPTIONS.find((x) => t >= x.a && t < x.b);
+    if (!c) return;
+    const inP = easeOutCubic(seg(t, c.a, c.a + 0.22));
+    const outP = 1 - easeInCubic(seg(t, c.b - 0.16, c.b));
+    const a = inP * outP;
+    const parts = c.parts.map((p) => ({
+      text: p.text,
+      italic: !!p.hi,
+      weight: 800,
+      color: p.hi ? (dark ? '#ff6aad' : PINK) : (dark ? '#ffffff' : INK),
+    }));
+    drawRichLine(parts, W / 2, 1362, 50, a, (1 - inP) * 18);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scenes
+  // ---------------------------------------------------------------------------
+  function drawBackground(t, dark) {
+    if (dark >= 0.999) {
+      ctx.fillStyle = '#09070e';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const lg = ctx.createLinearGradient(0, 0, 0, H);
+      lg.addColorStop(0, '#f7f6fb');
+      lg.addColorStop(0.55, '#fbf9fd');
+      lg.addColorStop(1, '#f3eef8');
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Soft ambient blush orbs in light mode
+      const orb1 = ctx.createRadialGradient(W * 0.85, 280, 10, W * 0.85, 280, 520);
+      orb1.addColorStop(0, 'rgba(255, 45, 135, 0.08)');
+      orb1.addColorStop(1, 'rgba(255, 45, 135, 0)');
+      ctx.fillStyle = orb1; ctx.fillRect(0, 0, W, H);
+
+      const orb2 = ctx.createRadialGradient(W * 0.15, 1180, 10, W * 0.15, 1180, 480);
+      orb2.addColorStop(0, 'rgba(124, 58, 237, 0.07)');
+      orb2.addColorStop(1, 'rgba(124, 58, 237, 0)');
+      ctx.fillStyle = orb2; ctx.fillRect(0, 0, W, H);
+
+      if (dark > 0.001) {
+        ctx.fillStyle = `rgba(9, 7, 14, ${dark})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+
+    if (dark > 0.05) {
+      const g = ctx.createRadialGradient(W / 2, 760, 40, W / 2, 760, 740);
+      g.addColorStop(0, `rgba(255, 45, 135, ${0.18 * dark})`);
+      g.addColorStop(0.5, `rgba(124, 58, 237, ${0.11 * dark})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Thin top progress bar inside safe zone
+    ctx.save();
+    const prog = clamp(t / DURATION);
+    ctx.fillStyle = dark > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(18,18,30,0.08)';
+    rr(82, 104, W - 164, 6, 3); ctx.fill();
+    ctx.fillStyle = PINK;
+    rr(82, 104, (W - 164) * prog, 6, 3); ctx.fill();
+    ctx.restore();
+  }
+
+  // Scene 1: 1.0 -> 4.2s — Stopwatch ("sirf flat audio")
+  function drawSceneStopwatch(t) {
+    if (t < 0.85 || t > 4.45) return;
+    const inP = easeOutCubic(seg(t, 1.0, 1.45));
+    const outP = 1 - easeInCubic(seg(t, 3.85, 4.22));
+    const a = inP * outP;
+    if (a <= 0) return;
+
+    ctx.save();
+    ctx.globalAlpha = a;
+
+    // Split Hinglish headline
+    drawRichLine([{ text: 'Abhi tak default sound', color: INK }], W / 2, 235, 58, inP, (1 - inP) * 20);
+    drawRichLine([
+      { text: 'sun ', color: INK },
+      { text: 'rahe', italic: true, color: PINK },
+      { text: ' ho?', color: INK },
+    ], W / 2, 308, 60, inP, (1 - inP) * 20);
+
+    // Red pill badge (exact reference frame 7.8s move!)
+    const pillIn = easeOutBack(seg(t, 2.35, 2.75));
+    if (pillIn > 0) {
+      ctx.save();
+      ctx.translate(W / 2, 412);
+      ctx.scale(pillIn, pillIn);
+      rr(-210, -34, 420, 68, 18);
+      ctx.fillStyle = RED;
+      ctx.shadowColor = 'rgba(239,68,68,0.35)';
+      ctx.shadowBlur = 22;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.font = '800 34px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('sirf flat audio', 0, 1);
+      ctx.restore();
+    }
+
+    // Crisp circular stopwatch ticking rapidly up to 00:09:28!
+    const clockPop = easeOutBack(seg(t, 1.15, 1.7));
+    const danger = seg(t, 2.2, 2.85);
+    const secs = Math.floor(lerp(3, 568, easeInOutCubic(seg(t, 1.2, 3.6))));
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+
+    ctx.save();
+    ctx.translate(W / 2, 790);
+    ctx.scale(lerp(0.8, 1, clamp(clockPop, 0, 1.05)), lerp(0.8, 1, clamp(clockPop, 0, 1.05)));
+
+    ctx.shadowColor = danger > 0.2 ? 'rgba(239,68,68,0.18)' : 'rgba(18,18,30,0.08)';
+    ctx.shadowBlur = 45;
+    ctx.beginPath();
+    ctx.arc(0, 0, 235, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Bezel ring transitions from cool grey to red!
+    ctx.beginPath();
+    ctx.arc(0, 0, 235, 0, Math.PI * 2);
+    ctx.lineWidth = 16;
+    ctx.strokeStyle = danger > 0.25 ? RED : '#d4d4de';
+    ctx.stroke();
+
+    // Tick marks
+    for (let i = 0; i < 60; i++) {
+      const ang = (i / 60) * Math.PI * 2 - Math.PI / 2;
+      const major = i % 5 === 0;
+      const r1 = major ? 196 : 206;
+      const r2 = 220;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * r1, Math.sin(ang) * r1);
+      ctx.lineTo(Math.cos(ang) * r2, Math.sin(ang) * r2);
+      ctx.strokeStyle = major ? '#646478' : '#c8c8d4';
+      ctx.lineWidth = major ? 5 : 2.5;
+      ctx.stroke();
+    }
+
+    // Hands spinning faster
+    const mAng = -Math.PI / 2 + seg(t, 1.2, 3.6) * Math.PI * 1.4;
+    const hAng = -Math.PI / 2 + seg(t, 1.2, 3.6) * Math.PI * 0.45 + 0.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(hAng) * 110, Math.sin(hAng) * 110);
+    ctx.strokeStyle = INK; ctx.lineWidth = 13; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(mAng) * 165, Math.sin(mAng) * 165);
+    ctx.strokeStyle = INK; ctx.lineWidth = 9; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fillStyle = INK; ctx.fill();
+
+    // Digital readout underneath
+    ctx.font = '800 64px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = danger > 0.25 ? RED : INK;
+    ctx.textAlign = 'center';
+    ctx.fillText(`00:${mm}:${ss}`, 0, 318);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  // Scene 2: 4.2 -> 7.2s — 5-Tile Numbered Power Grid (reference frame 10.3s!)
+  function drawSceneGrid(t) {
+    if (t < 4.1 || t > 7.45) return;
+    const inP = easeOutCubic(seg(t, 4.2, 4.6));
+    const outP = 1 - easeInCubic(seg(t, 6.85, 7.22));
+    const a = inP * outP;
+    if (a <= 0) return;
+
+    ctx.save();
+    ctx.globalAlpha = a;
+
+    drawRichLine([
+      { text: 'Har feature ki apni ', color: INK },
+      { text: 'power', italic: true, color: PINK },
+    ], W / 2, 235, 58, inP, (1 - inP) * 20);
+    drawRichLine([{ text: 'hoti hai.', color: INK }], W / 2, 308, 60, inP, (1 - inP) * 20);
+
+    const items = [
+      { n: 1, title: '10-Band EQ', kind: 'eq', col: 0, row: 0 },
+      { n: 2, title: 'Bass Boost', kind: 'bass', col: 1, row: 0 },
+      { n: 3, title: 'Clarity', kind: 'clarity', col: 2, row: 0 },
+      { n: 4, title: 'Surround', kind: 'surround', col: 0.5, row: 1 },
+      { n: 5, title: 'System Audio', kind: 'system', col: 1.5, row: 1 },
+    ];
+
+    const tileW = 248, tileH = 248, gapX = 36, gapY = 92;
+    const row0W = 3 * tileW + 2 * gapX;
+    const xBase = (W - row0W) / 2;
+    const yBase = 480;
+
+    items.forEach((it, idx) => {
+      const pop = easeOutBack(seg(t, 4.32 + idx * 0.22, 4.82 + idx * 0.22));
+      if (pop <= 0) return;
+      const tx = xBase + it.col * (tileW + gapX);
+      const ty = yBase + it.row * (tileH + gapY);
+
+      ctx.save();
+      ctx.translate(tx + tileW / 2, ty + tileH / 2);
+      ctx.scale(clamp(pop, 0, 1.08), clamp(pop, 0, 1.08));
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(22,14,42,0.10)';
+      ctx.shadowBlur = 32;
+      ctx.shadowOffsetY = 12;
+      rr(-tileW / 2, -tileH / 2, tileW, tileH, 42);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+
+      rr(-tileW / 2, -tileH / 2, tileW, tileH, 42);
+      ctx.strokeStyle = 'rgba(255,45,135,0.16)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      drawMiniIcon(it.kind, 0, 0, 72, idx % 2 === 0 ? PINK : VIOLET);
+
+      // Number badge top-left corner (exact reference signature!)
+      rr(-tileW / 2 - 14, -tileH / 2 - 14, 58, 58, 18);
+      ctx.fillStyle = PINK;
+      ctx.fill();
+      ctx.font = '800 30px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(it.n), -tileW / 2 + 15, -tileH / 2 + 16);
+
+      // Label under tile
+      ctx.font = '700 28px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = INK;
+      ctx.fillText(it.title, 0, tileH / 2 + 40);
+
+      ctx.restore();
+    });
+
+    ctx.restore();
+  }
+
+  // Scene 3: 7.2 -> 12.0s — [1] 10-Band EQ + Before/After Split Card!
+  function drawSceneEQ(t) {
+    if (t < 7.1 || t > 12.2) return;
+    const outP = 1 - easeInCubic(seg(t, 11.65, 12.05));
+    ctx.save();
+    ctx.globalAlpha = outP;
+
+    drawChapterBadge(1, '10-Band EQ', seg(t, 7.2, 7.7), false);
+
+    // Phase A (7.2 -> 9.8s): White macOS EQ window animating presets
+    const phaseA = seg(t, 7.2, 7.65) * (1 - easeInCubic(seg(t, 9.65, 10.0)));
+    if (phaseA > 0.01) {
+      ctx.save();
+      ctx.globalAlpha *= phaseA;
+      const wx = 82, wy = 290, ww = W - 164, wh = 820;
+      const pop = lerp(0.92, 1, easeOutCubic(seg(t, 7.2, 7.75)));
+      ctx.translate(W / 2, wy + wh / 2);
+      ctx.scale(pop, pop);
+      ctx.translate(-W / 2, -(wy + wh / 2));
+
+      drawWindow(wx, wy, ww, wh, 'pulsefx.app — Equalizer', false, 34);
+
+      // Preset pills
+      const labels = ['Music', 'Bass Boost', 'Electronic'];
+      const pIdx = t < 8.1 ? 0 : t < 8.85 ? 1 : 2;
+      const activeT = t < 8.1 ? 0 : t < 8.85 ? seg(t, 8.1, 8.45) : seg(t, 8.85, 9.2);
+      const fromC = EQ_CURVES[pIdx];
+      const toC = EQ_CURVES[pIdx + 1];
+
+      labels.forEach((lbl, i) => {
+        const px = wx + 54 + i * 276;
+        const isAct = i === pIdx;
+        rr(px, wy + 108, 250, 62, 999);
+        ctx.fillStyle = isAct ? PINK : '#f3f1f8';
+        ctx.fill();
+        ctx.font = `${isAct ? 800 : 600} 26px "Segoe UI", system-ui, sans-serif`;
+        ctx.fillStyle = isAct ? '#fff' : MUTED;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, px + 125, wy + 140);
+      });
+
+      // 10 EQ sliders
+      const plotTop = wy + 245, plotBot = wy + 685;
+      const plotMid = (plotTop + plotBot) / 2;
+      const pts = [];
+      for (let i = 0; i < 10; i++) {
+        const db = lerp(fromC[i], toC[i], easeOutCubic(activeT)) +
+          Math.sin(t * 7 + i * 0.6) * 0.35;
+        const sx = lerp(wx + 90, wx + ww - 90, i / 9);
+        const sy = plotMid - (db / 7) * 185;
+        pts.push({ x: sx, y: sy, db });
+      }
+
+      // 0dB guide
+      ctx.setLineDash([8, 8]);
+      ctx.strokeStyle = 'rgba(18,18,30,0.14)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(wx + 60, plotMid); ctx.lineTo(wx + ww - 60, plotMid); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Soft pink fill curve
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, plotMid);
+      ctx.lineTo(pts[0].x, pts[0].y);
+      for (let i = 0; i < 9; i++) {
+        const mx = (pts[i].x + pts[i + 1].x) / 2;
+        const my = (pts[i].y + pts[i + 1].y) / 2;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      }
+      ctx.lineTo(pts[9].x, pts[9].y);
+      ctx.lineTo(pts[9].x, plotMid);
+      ctx.closePath();
+      const fg = ctx.createLinearGradient(0, plotTop, 0, plotMid);
+      fg.addColorStop(0, 'rgba(255,45,135,0.28)');
+      fg.addColorStop(1, 'rgba(255,45,135,0.0)');
+      ctx.fillStyle = fg; ctx.fill();
+
+      // Sliders + white-bordered pink thumbs
+      pts.forEach((p, i) => {
+        rr(p.x - 6, plotTop, 12, plotBot - plotTop, 6);
+        ctx.fillStyle = '#eceaf2'; ctx.fill();
+        rr(p.x - 6, Math.min(p.y, plotMid), 12, Math.abs(p.y - plotMid), 6);
+        ctx.fillStyle = PINK; ctx.fill();
+        ctx.beginPath(); ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.lineWidth = 4; ctx.strokeStyle = PINK; ctx.stroke();
+
+        ctx.font = '700 22px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = MUTED; ctx.textAlign = 'center';
+        ctx.fillText(EQ_LABELS[i], p.x, plotBot + 42);
+      });
+
+      // Bottom status chip
+      rr(wx + 54, wy + wh - 86, ww - 108, 52, 16);
+      ctx.fillStyle = '#fdf0f6'; ctx.fill();
+      ctx.font = '700 24px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PINK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('31 Hz – 16 kHz  ·  ±12 dB  ·  Zero click smoothing', wx + ww / 2, wy + wh - 60);
+
+      ctx.restore();
+    }
+
+    // Phase B (9.75 -> 12.0s): Side-by-side comparison card (exact reference frame 17.9s!)
+    const phaseB = seg(t, 9.75, 10.15);
+    if (phaseB > 0.01) {
+      ctx.save();
+      ctx.globalAlpha *= phaseB;
+      const top = 320, cardW = 432, cardH = 760, gap = 52;
+      const leftX = (W - cardW * 2 - gap) / 2;
+      const rightX = leftX + cardW + gap;
+
+      // Left: Default Windows (Muted, dull)
+      ctx.save();
+      ctx.translate(lerp(-60, 0, easeOutCubic(phaseB)), 0);
+      rr(leftX, top, cardW, cardH, 32);
+      ctx.fillStyle = '#ededf3'; ctx.fill();
+      ctx.strokeStyle = 'rgba(18,18,30,0.08)'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.font = '700 30px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = MUTED; ctx.textAlign = 'left';
+      ctx.fillText('Default Windows', leftX + 34, top + 64);
+
+      for (let i = 0; i < 9; i++) {
+        const bx = leftX + 42 + i * 39;
+        const bh = 38 + Math.abs(Math.sin(t * 4 + i * 0.9)) * 46;
+        rr(bx, top + 370 - bh / 2, 22, bh, 8);
+        ctx.fillStyle = '#c4c4d0'; ctx.fill();
+      }
+      ctx.font = '800 96px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(18,18,30,0.16)'; ctx.textAlign = 'center';
+      ctx.fillText('?', leftX + cardW / 2, top + 560);
+      ctx.font = '700 28px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#8b8b9e';
+      ctx.fillText('flat, muddy sound', leftX + cardW / 2, top + 695);
+      ctx.restore();
+
+      // Right: PulseFX On (Crisp white + pink glow!)
+      ctx.save();
+      ctx.translate(lerp(60, 0, easeOutCubic(phaseB)), 0);
+      ctx.shadowColor = 'rgba(255,45,135,0.22)'; ctx.shadowBlur = 44;
+      rr(rightX, top, cardW, cardH, 32);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = PINK; ctx.lineWidth = 3; ctx.stroke();
+
+      ctx.font = '800 30px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PINK; ctx.textAlign = 'left';
+      ctx.fillText('PulseFX On', rightX + 34, top + 64);
+
+      for (let i = 0; i < 9; i++) {
+        const bx = rightX + 42 + i * 39;
+        const bh = 100 + Math.abs(Math.sin(t * 9 + i * 0.65)) * 185 + kickEnv(t) * 40;
+        const g = ctx.createLinearGradient(0, top + 370 - bh / 2, 0, top + 370 + bh / 2);
+        g.addColorStop(0, '#ff6aad'); g.addColorStop(1, PINK);
+        rr(bx, top + 370 - bh / 2, 22, bh, 11);
+        ctx.fillStyle = g; ctx.fill();
+      }
+
+      rr(rightX + 56, top + 648, cardW - 112, 68, 999);
+      ctx.fillStyle = '#dcfce7'; ctx.fill();
+      ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = GREEN; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('✓ Wide & punchy', rightX + cardW / 2, top + 683);
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // Scene 4: 12.0 -> 16.8s — [2] Bass & Clarity (Audio Overview Card!)
+  function drawSceneBassClarity(t) {
+    if (t < 11.9 || t > 17.0) return;
+    const inP = easeOutCubic(seg(t, 12.0, 12.45));
+    const outP = 1 - easeInCubic(seg(t, 16.4, 16.82));
+    ctx.save();
+    ctx.globalAlpha = inP * outP;
+
+    drawChapterBadge(2, 'Bass & Clarity', seg(t, 12.0, 12.5), false);
+
+    // Big kinetic callout above card (like "100 pages" in reference 22.9s!)
+    const fxOn = seg(t, 12.8, 13.3);
+    drawRichLine([
+      { text: '+16 dB', color: fxOn > 0.3 ? PINK : INK },
+      { text: '  bass punch', color: INK },
+    ], W / 2, 330, 74, inP, (1 - inP) * 16);
+
+    const wx = 82, wy = 430, ww = W - 164, wh = 720;
+    drawWindow(wx, wy, ww, wh, 'Audio Overview · Live Engine', false, 34);
+
+    // Header inside card with toggle switch!
+    ctx.font = '700 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = INK; ctx.textAlign = 'left';
+    ctx.fillText('Live Output Waveform', wx + 48, wy + 122);
+
+    // Animated toggle chip (Effects Off -> Effects On)
+    const tx = wx + ww - 235, ty = wy + 92;
+    rr(tx, ty, 190, 56, 999);
+    ctx.fillStyle = fxOn > 0.5 ? PINK : '#e4e3ec'; ctx.fill();
+    ctx.beginPath();
+    ctx.arc(lerp(tx + 28, tx + 162, easeOutBack(fxOn)), ty + 28, 21, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.font = '700 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = fxOn > 0.5 ? '#fff' : MUTED;
+    ctx.textAlign = fxOn > 0.5 ? 'left' : 'right';
+    ctx.fillText(fxOn > 0.5 ? 'FX ON' : 'OFF', fxOn > 0.5 ? tx + 24 : tx + 166, ty + 29);
+
+    // Waveform box (exact mirror of reference frame 25.4s!)
+    const boxX = wx + 48, boxY = wy + 175, boxW = ww - 96, boxH = 210;
+    rr(boxX, boxY, boxW, boxH, 24);
+    ctx.fillStyle = fxOn > 0.3 ? '#fff3f9' : '#f4f3f7';
+    ctx.fill();
+    const bars = 46;
+    for (let i = 0; i < bars; i++) {
+      const bx = boxX + 28 + (i / (bars - 1)) * (boxW - 56);
+      const env = Math.sin((i / (bars - 1)) * Math.PI);
+      const quiet = 18 + Math.abs(Math.sin(t * 5 + i * 0.8)) * 22;
+      const loud = 36 + (Math.abs(Math.sin(t * 9 + i * 0.55)) * 125 + kickEnv(t) * 38) * (0.45 + 0.55 * env);
+      const bh = lerp(quiet, loud, easeOutCubic(fxOn));
+      rr(bx - 5, boxY + boxH / 2 - bh / 2, 10, bh, 5);
+      ctx.fillStyle = fxOn > 0.25 ? (i % 3 === 0 ? VIOLET : PINK) : '#c0bfd0';
+      ctx.fill();
+    }
+
+    // Two smooth animated sliders inside card: Bass Boost & Clarity
+    const s1 = easeOutCubic(seg(t, 13.0, 14.3));
+    const s2 = easeOutCubic(seg(t, 13.6, 15.0));
+    [
+      { label: 'Bass Boost', meta: 'Low shelf · 110 Hz', val: s1 * 0.88, tag: `+${Math.round(s1 * 16)} dB`, y: wy + 455 },
+      { label: 'Clarity', meta: 'Presence · 2.6 + 7.5 kHz', val: s2 * 0.78, tag: `${Math.round(s2 * 78)}%`, y: wy + 575 },
+    ].forEach((sl) => {
+      ctx.textAlign = 'left';
+      ctx.font = '800 29px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = INK; ctx.fillText(sl.label, wx + 54, sl.y);
+      ctx.font = '500 21px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = MUTED; ctx.fillText(sl.meta, wx + 54, sl.y + 32);
+
+      const sx = wx + 360, sw = ww - 520, sy = sl.y + 10;
+      rr(sx, sy - 8, sw, 16, 8); ctx.fillStyle = '#eceaf2'; ctx.fill();
+      rr(sx, sy - 8, Math.max(16, sw * sl.val), 16, 8);
+      ctx.fillStyle = PINK; ctx.fill();
+      ctx.beginPath(); ctx.arc(sx + sw * sl.val, sy, 20, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.lineWidth = 4; ctx.strokeStyle = PINK; ctx.stroke();
+
+      ctx.textAlign = 'right';
+      ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PINK; ctx.fillText(sl.tag, wx + ww - 52, sy + 1);
+    });
+
+    ctx.restore();
+  }
+
+  // Scene 5: 16.8 -> 20.8s — [3] Ambience & Surround (Stereo Stage!)
+  function drawSceneSurround(t) {
+    if (t < 16.7 || t > 21.0) return;
+    const inP = easeOutCubic(seg(t, 16.8, 17.2));
+    const outP = 1 - easeInCubic(seg(t, 20.4, 20.82));
+    ctx.save();
+    ctx.globalAlpha = inP * outP;
+
+    drawChapterBadge(3, 'Ambience & Surround', seg(t, 16.8, 17.3), false);
+
+    const widen = easeOutCubic(seg(t, 17.1, 18.8));
+    const widthMult = lerp(1.0, 2.6, widen);
+
+    const wx = 82, wy = 290, ww = W - 164, wh = 820;
+    drawWindow(wx, wy, ww, wh, 'Stereo Soundstage Visualizer', false, 34);
+
+    // Expanding concentric soundstage waves around center listener
+    const cx = W / 2, cy = wy + 340;
+    for (let k = 1; k <= 4; k++) {
+      const rx = k * (56 + widen * 48) + Math.sin(t * 5 - k) * 8;
+      const ry = k * (42 + widen * 22);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = k % 2 === 0
+        ? `rgba(124,58,237,${0.48 - k * 0.08})`
+        : `rgba(255,45,135,${0.62 - k * 0.1})`;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    // Center glowing icon
+    ctx.beginPath(); ctx.arc(cx, cy, 58 + kickEnv(t) * 8, 0, Math.PI * 2);
+    ctx.fillStyle = PINK; ctx.shadowColor = 'rgba(255,45,135,0.4)'; ctx.shadowBlur = 32;
+    ctx.fill(); ctx.shadowBlur = 0;
+    drawMiniIcon('surround', cx, cy + 4, 48, '#fff');
+
+    // L / R channel markers sliding outward
+    const lrOff = lerp(110, 345, widen);
+    ['L', 'R'].forEach((ch, idx) => {
+      const px = cx + (idx === 0 ? -lrOff : lrOff);
+      rr(px - 36, cy - 36, 72, 72, 22);
+      ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.strokeStyle = PINK; ctx.lineWidth = 3; ctx.stroke();
+      ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PINK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ch, px, cy + 1);
+    });
+
+    // Huge live multiplier readout
+    ctx.font = '800 84px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = INK; ctx.textAlign = 'center';
+    ctx.fillText(`${widthMult.toFixed(1)}×`, cx, wy + 600);
+    ctx.font = '700 28px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = PINK;
+    ctx.fillText('Mid/Side Stereo Widening + Convolution Reverb', cx, wy + 654);
+
+    // Compatibility chips row
+    const apps = ['Spotify', 'YouTube', 'Steam', 'Discord'];
+    apps.forEach((ap, i) => {
+      const px = wx + 72 + i * 198;
+      const py = wy + 728;
+      rr(px, py - 24, 178, 48, 999);
+      ctx.fillStyle = '#f4f2f9'; ctx.fill();
+      ctx.font = '700 22px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ap, px + 89, py + 1);
+    });
+
+    ctx.restore();
+  }
+
+  // Scene 6: 20.8 -> 24.8s — DARK MODE [4] System Audio + Real App Screenshot!
+  function drawSceneSystemDark(t) {
+    if (t < 20.65 || t > 25.0) return;
+    const inP = easeOutCubic(seg(t, 20.85, 21.3));
+    const outP = 1 - easeInCubic(seg(t, 24.45, 24.85));
+    ctx.save();
+    ctx.globalAlpha = inP * outP;
+
+    drawChapterBadge(4, 'System Audio', seg(t, 20.85, 21.35), true);
+
+    const wx = 72, wy = 290, ww = W - 144, wh = 860;
+    drawWindow(wx, wy, ww, wh, 'pulsefx — echo-free routing', true, 32);
+
+    // Top: Real PulseFX desktop app screenshot inside dark window!
+    const imgW = ww - 64, imgH = 490;
+    if (ASSETS.app) {
+      ctx.save();
+      rr(wx + 32, wy + 92, imgW, imgH, 20);
+      ctx.clip();
+      const ia = ASSETS.app.width / ASSETS.app.height;
+      const dw = imgH * ia;
+      ctx.drawImage(ASSETS.app, wx + 32 + (imgW - dw) / 2, wy + 92, dw, imgH);
+      ctx.restore();
+      rr(wx + 32, wy + 92, imgW, imgH, 20);
+      ctx.strokeStyle = 'rgba(255,45,135,0.45)'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // Bottom: Animated routing chain + green Agent checks (exact reference frame 45.5s!)
+    const checks = [
+      { t: 21.35, label: 'VB-CABLE virtual routing active' },
+      { t: 21.95, label: 'Zero echo · Zero feedback loop' },
+      { t: 22.55, label: 'Auto device restore on exit' },
+    ];
+    checks.forEach((ck, i) => {
+      const p = easeOutBack(seg(t, ck.t, ck.t + 0.42));
+      if (p <= 0) return;
+      const cy = wy + 622 + i * 70;
+      rr(wx + 42, cy, ww - 84, 54, 14);
+      ctx.fillStyle = 'rgba(34,197,94,0.12)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(34,197,94,0.38)'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#4ade80'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText('✓', wx + 68, cy + 28);
+      ctx.font = '600 25px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(ck.label, wx + 110, cy + 28);
+    });
+
+    ctx.restore();
+  }
+
+  // Scene 7: 24.8 -> 27.8s — Save Reel Phone Card (exact reference frame 48.0s!)
+  function drawSceneSave(t) {
+    if (t < 24.7 || t > 27.95) return;
+    const inP = easeOutCubic(seg(t, 24.85, 25.3));
+    const outP = 1 - easeInCubic(seg(t, 27.45, 27.8));
+    ctx.save();
+    ctx.globalAlpha = inP * outP;
+
+    drawRichLine([
+      { text: 'Save ', color: INK },
+      { text: 'abhi', italic: true, color: PINK },
+      { text: ' kar lo', color: INK },
+    ], W / 2, 245, 68, inP, (1 - inP) * 16);
+
+    // Sleek vertical phone mockup
+    const pw = 420, ph = 720;
+    const pop = easeOutBack(seg(t, 24.95, 25.55));
+    ctx.save();
+    ctx.translate(W / 2, 710);
+    ctx.scale(lerp(0.85, 1, clamp(pop, 0, 1.05)), lerp(0.85, 1, clamp(pop, 0, 1.05)));
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(22,14,42,0.22)'; ctx.shadowBlur = 50; ctx.shadowOffsetY = 20;
+    rr(-pw / 2, -ph / 2, pw, ph, 52);
+    ctx.fillStyle = '#12121a'; ctx.fill();
+    ctx.restore();
+
+    // Phone screen gradient
+    rr(-pw / 2 + 14, -ph / 2 + 14, pw - 28, ph - 28, 40);
+    const sg = ctx.createLinearGradient(-pw / 2, -ph / 2, pw / 2, ph / 2);
+    sg.addColorStop(0, '#9d4edd'); sg.addColorStop(0.55, '#7c3aed'); sg.addColorStop(1, PINK);
+    ctx.fillStyle = sg; ctx.fill();
+
+    // Real PulseFX icon inside phone
+    if (ASSETS.icon) {
+      ctx.drawImage(ASSETS.icon, -108, -165, 216, 216);
+    }
+    ctx.font = '800 36px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+    ctx.fillText('PulseFX', 0, 108);
+    ctx.font = '600 21px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillText('100% Free · Windows 10/11', 0, 148);
+
+    // Bottom pill inside phone
+    rr(-168, ph / 2 - 116, 268, 60, 999);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill();
+    ctx.font = '700 22px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Free Sound Enhancer', -34, ph / 2 - 86);
+
+    // Bouncing bookmark icon cleanly beside bottom pill (zero text overlap!)
+    const savePop = easeOutBack(seg(t, 25.8, 26.25));
+    const saved = t > 25.95;
+    ctx.save();
+    ctx.translate(pw / 2 - 64, ph / 2 - 86);
+    ctx.scale(lerp(1, 1.32, savePop * (1 - seg(t, 26.35, 26.6))), lerp(1, 1.32, savePop * (1 - seg(t, 26.35, 26.6))));
+    ctx.beginPath();
+    ctx.moveTo(-16, -22); ctx.lineTo(16, -22); ctx.lineTo(16, 22); ctx.lineTo(0, 9); ctx.lineTo(-16, 22);
+    ctx.closePath();
+    ctx.fillStyle = saved ? '#fff' : 'rgba(255,255,255,0.22)';
+    ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // Scene 8: 27.8 -> 32.0s — DARK MODE "Comment PULSE" CTA (exact reference 53s–58s!)
+  function drawSceneCommentCTA(t) {
+    if (t < 27.65) return;
+    const inP = easeOutCubic(seg(t, 27.85, 28.3));
+    ctx.save();
+    ctx.globalAlpha = inP;
+
+    drawRichLine([
+      { text: 'Direct ', color: '#ffffff' },
+      { text: 'link', italic: true, color: PINK_SOFT },
+      { text: ' chahiye?', color: '#ffffff' },
+    ], W / 2, 265, 68, inP, (1 - inP) * 18);
+
+    // 5 mini feature icon tiles across top
+    const kinds = ['eq', 'bass', 'clarity', 'surround', 'system'];
+    const tw = 128, tgap = 26;
+    const sx = (W - (5 * tw + 4 * tgap)) / 2;
+    kinds.forEach((k, i) => {
+      const pop = easeOutBack(seg(t, 27.95 + i * 0.08, 28.35 + i * 0.08));
+      const tx = sx + i * (tw + tgap);
+      ctx.save();
+      ctx.translate(tx + tw / 2, 415);
+      ctx.scale(clamp(pop, 0, 1.08), clamp(pop, 0, 1.08));
+      rr(-tw / 2, -tw / 2, tw, tw, 30);
+      ctx.fillStyle = '#181622'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,45,135,0.38)'; ctx.lineWidth = 2; ctx.stroke();
+      drawMiniIcon(k, 0, 0, 42, i % 2 === 0 ? PINK_SOFT : '#c084fc');
+      ctx.restore();
+    });
+
+    // Instagram-style Comment Box typing "PULSE"
+    const bx = 92, by = 560, bw = W - 184, bh = 240;
+    rr(bx, by, bw, bh, 34);
+    ctx.fillStyle = '#171520'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2; ctx.stroke();
+
+    ctx.font = '700 28px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.textAlign = 'left';
+    ctx.fillText('Add a comment…', bx + 42, by + 62);
+
+    // Input bar
+    rr(bx + 36, by + 108, bw - 252, 88, 999);
+    ctx.fillStyle = '#242031'; ctx.fill();
+    ctx.strokeStyle = PINK; ctx.lineWidth = 2.5; ctx.stroke();
+
+    const word = 'PULSE';
+    const chars = Math.floor(lerp(0, word.length + 0.2, seg(t, 28.45, 29.45)));
+    const typed = word.slice(0, Math.min(word.length, chars));
+    ctx.font = '800 40px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle';
+    ctx.fillText(typed + (t < 29.65 && Math.floor(t * 4) % 2 === 0 ? '|' : ''), bx + 78, by + 153);
+
+    // Post button
+    const pressed = seg(t, 29.65, 29.9);
+    const pScale = 1 - Math.sin(pressed * Math.PI) * 0.1;
+    ctx.save();
+    ctx.translate(bx + bw - 122, by + 152);
+    ctx.scale(pScale, pScale);
+    rr(-86, -42, 172, 84, 999);
+    ctx.fillStyle = t >= 29.7 ? '#16a34a' : PINK;
+    ctx.fill();
+    ctx.font = '800 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(t >= 29.8 ? 'Sent ✓' : 'Post', 0, 1);
+    ctx.restore();
+
+    // Direct Message reply card sliding up!
+    const dmIn = easeOutBack(seg(t, 29.95, 30.55));
+    if (dmIn > 0) {
+      ctx.save();
+      ctx.globalAlpha *= clamp(dmIn * 1.4);
+      const dy = lerp(1020, 865, clamp(dmIn, 0, 1.04));
+      rr(bx, dy, bw, 220, 34);
+      ctx.fillStyle = '#1b1628'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,45,135,0.55)'; ctx.lineWidth = 2.5; ctx.stroke();
+
+      if (ASSETS.icon) ctx.drawImage(ASSETS.icon, bx + 38, dy + 54, 112, 112);
+
+      ctx.textAlign = 'left';
+      ctx.font = '700 22px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = PINK_SOFT;
+      ctx.fillText('DIRECT MESSAGE · JUST NOW', bx + 180, dy + 72);
+      ctx.font = '800 34px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('Micxrosoft PulseFX Link', bx + 180, dy + 118);
+      ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.68)';
+      ctx.fillText('github.com/OVAIS69/Micxrosoft-pulse', bx + 180, dy + 162);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function renderFrame(t) {
+    t = clamp(t, 0, DURATION);
+    const dark = isDarkBlend(t);
+
+    drawBackground(t, dark);
+    drawSceneStopwatch(t);
+    drawSceneGrid(t);
+    drawSceneEQ(t);
+    drawSceneBassClarity(t);
+    drawSceneSurround(t);
+    drawSceneSystemDark(t);
+    drawSceneSave(t);
+    drawSceneCommentCTA(t);
+
+    drawCaption(t, dark > 0.5);
+    drawMascotCard(t, dark > 0.5);
+
+    timeLabel.textContent = `${t.toFixed(1)} / ${DURATION.toFixed(1)}s`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Upbeat Pop-Tech Explainer Synth Audio (with SFX pops, clicks & typing!)
+  // ---------------------------------------------------------------------------
+  function createAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC({ sampleRate: 48000 });
+    const master = ac.createGain();
+    master.gain.value = 0.85;
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -10; comp.ratio.value = 4;
+
+    const musicBus = ac.createGain();
+    musicBus.gain.value = 0.65;
+    const fxLP = ac.createBiquadFilter();
+    fxLP.type = 'lowpass'; fxLP.frequency.value = 2600;
+    const sfxBus = ac.createGain();
+    sfxBus.gain.value = 0.72;
+
+    musicBus.connect(fxLP);
+    fxLP.connect(comp);
+    sfxBus.connect(comp);
+    comp.connect(master);
+    const dest = ac.createMediaStreamDestination();
+    master.connect(dest);
+    if (!RENDER_MODE) master.connect(ac.destination);
+
+    const nBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const nd = nBuf.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+
+    function kick(t, vol = 0.72) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(125, t);
+      o.frequency.exponentialRampToValueAtTime(44, t + 0.08);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      o.connect(g); g.connect(musicBus); o.start(t); o.stop(t + 0.3);
+    }
+
+    function shaker(t, vol = 0.09) {
+      const s = ac.createBufferSource(); s.buffer = nBuf;
+      const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6500;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      s.connect(hp); hp.connect(g); g.connect(musicBus); s.start(t); s.stop(t + 0.07);
+    }
+
+    function snap(t, vol = 0.16) {
+      const s = ac.createBufferSource(); s.buffer = nBuf;
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1850; bp.Q.value = 1.4;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      s.connect(bp); bp.connect(g); g.connect(musicBus); s.start(t); s.stop(t + 0.11);
+    }
+
+    function marimba(t, note, vol = 0.16) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(midi(note), t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      o.connect(g); g.connect(musicBus); o.start(t); o.stop(t + 0.26);
+    }
+
+    function sub(t, note, dur, vol = 0.28) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(midi(note), t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.02);
+      g.gain.setValueAtTime(vol * 0.85, t + dur * 0.7);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g); g.connect(musicBus); o.start(t); o.stop(t + dur + 0.03);
+    }
+
+    function pop(t, f = 520, vol = 0.14) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(f, t);
+      o.frequency.exponentialRampToValueAtTime(f * 1.65, t + 0.06);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.1);
+    }
+
+    function click(t, vol = 0.12) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(1400, t);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
+      o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.03);
+    }
+
+    function chime(t, note, vol = 0.15) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(midi(note), t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.6);
+    }
+
+    function scheduleAll(t0) {
+      // Audible A/B opening right as "Effects On" toggles inside Chapter [2] (12.8s)!
+      fxLP.frequency.setValueAtTime(1600, t0);
+      fxLP.frequency.setValueAtTime(1600, t0 + 12.75);
+      fxLP.frequency.exponentialRampToValueAtTime(18000, t0 + 13.05);
+      musicBus.gain.setValueAtTime(0.55, t0);
+      musicBus.gain.setValueAtTime(0.55, t0 + 12.75);
+      musicBus.gain.linearRampToValueAtTime(0.84, t0 + 13.05);
+
+      master.gain.setValueAtTime(0.86, t0);
+      master.gain.setValueAtTime(0.86, t0 + 30.8);
+      master.gain.linearRampToValueAtTime(0.0001, t0 + 31.95);
+
+      // Upbeat creator groove (1.0 -> 30.5s)
+      const roots = [45, 41, 48, 43]; // Am - F - C - G feel
+      const arp = [69, 72, 76, 72, 65, 69, 72, 69, 72, 76, 79, 76, 67, 71, 74, 71];
+      for (let t = 1.0; t < 30.5; t += BEAT) {
+        const bi = Math.round((t - 1.0) / BEAT);
+        kick(t0 + t, t >= 12.8 ? 0.78 : 0.45);
+        shaker(t0 + t + 0.25, t >= 12.8 ? 0.11 : 0.06);
+        if (bi % 2 === 1) snap(t0 + t, t >= 12.8 ? 0.18 : 0.1);
+        if (bi % 4 === 0) sub(t0 + t, roots[(bi / 4) % roots.length], 1.8, t >= 12.8 ? 0.34 : 0.18);
+        marimba(t0 + t, arp[bi % arp.length], 0.11);
+        marimba(t0 + t + 0.25, arp[(bi + 1) % arp.length] + 12, 0.06);
+      }
+
+      // Playful creator UI SFX synced to animations!
+      pop(t0 + 2.38, 420, 0.15); // Red flat badge
+      [4.35, 4.57, 4.79, 5.01, 5.23].forEach((ts, i) => pop(t0 + ts, 480 + i * 75, 0.13)); // 5 tiles
+      chime(t0 + 7.22, 76, 0.14); // Ch 1
+      pop(t0 + 9.8, 560, 0.13);   // Before/After split
+      chime(t0 + 12.02, 79, 0.14); // Ch 2
+      click(t0 + 12.92, 0.18);    // FX ON toggle click!
+      chime(t0 + 16.82, 81, 0.14); // Ch 3
+      chime(t0 + 20.85, 76, 0.16); // Ch 4 dark shift
+      [21.35, 21.95, 22.55].forEach((ts, i) => chime(t0 + ts, 79 + i * 2, 0.1)); // Green checks
+      pop(t0 + 25.95, 620, 0.15); // Bookmark save!
+      // Typing "PULSE"
+      [28.5, 28.7, 28.9, 29.1, 29.3].forEach((ts) => click(t0 + ts, 0.14));
+      pop(t0 + 29.7, 740, 0.16);  // Post clicked
+      chime(t0 + 30.0, 84, 0.18); // DM slide in!
+      chime(t0 + 30.15, 88, 0.16);
+    }
+
+    return { ac, dest, scheduleAll };
+  }
+
+  // Live preview & recording hooks
+  let running = false;
+  async function startPlayback(withRecord = false) {
+    await assetsReady;
+    if (running) return null;
+    running = true;
+
+    const audio = createAudio();
+    if (audio.ac.state === 'suspended') await audio.ac.resume();
+
+    let recorder = null, chunks = [], recordDone = null, chosenMime = '';
+    if (withRecord) {
+      const mimes = [
+        'video/mp4;codecs=avc1.640028,mp4a.40.2',
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4',
+      ];
+      chosenMime = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const combined = new MediaStream([
+        ...canvas.captureStream(30).getVideoTracks(),
+        ...audio.dest.stream.getAudioTracks(),
+      ]);
+      recorder = new MediaRecorder(combined, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 10_000_000,
+        audioBitsPerSecond: 192_000,
+      });
+      recordDone = new Promise((resolve) => {
+        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        recorder.onstop = () => resolve({ blob: new Blob(chunks, { type: chosenMime }), mimeType: chosenMime });
+      });
+      recorder.start(100);
+    }
+
+    const t0 = audio.ac.currentTime + 0.08;
+    audio.scheduleAll(t0);
+
+    return new Promise((resolve) => {
+      function tick() {
+        const elapsed = audio.ac.currentTime - t0;
+        renderFrame(Math.max(0, elapsed));
+        if (elapsed < DURATION + 0.15) {
+          requestAnimationFrame(tick);
+        } else {
+          running = false;
+          if (recorder && recorder.state !== 'inactive') {
+            recorder.stop();
+            recordDone.then(async (res) => { await audio.ac.close(); resolve(res); });
+          } else {
+            audio.ac.close();
+            resolve(null);
+          }
+        }
+      }
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    });
+  }
+
+  playBtn.addEventListener('click', () => {
+    playBtn.disabled = true; playBtn.textContent = 'Playing…';
+    startPlayback(false).then(() => {
+      playBtn.disabled = false; playBtn.textContent = '↻ Replay Explainer';
+    });
+  });
+
+  window.__PULSE_REEL__ = {
+    DURATION,
+    ready: assetsReady,
+    renderAt: async (t) => { await assetsReady; renderFrame(t); return canvas.toDataURL('image/png'); },
+    recordMP4: async () => {
+      const res = await startPlayback(true);
+      const buf = new Uint8Array(await res.blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      }
+      return { mimeType: res.mimeType, size: buf.length, base64: btoa(bin) };
+    },
+  };
+
+  assetsReady.then(() => {
+    const snap = params.get('snapshot');
+    renderFrame(snap !== null ? parseFloat(snap) : 14.5);
+  });
+})();
+</script>
+</body>
+</html>

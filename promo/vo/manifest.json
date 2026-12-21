@@ -1,0 +1,60 @@
+{
+  "voice": "hi-IN-MadhurNeural",
+  "rate": "+12%",
+  "lines": [
+    {
+      "id": "01-hook",
+      "file": "vo/01-hook.mp3",
+      "text": "अभी तक default sound सुन रहे हो? महंगे headphones भी flat लग रहे हैं?",
+      "size": 77760
+    },
+    {
+      "id": "02-intro",
+      "file": "vo/02-intro.mp3",
+      "text": "हर feature की अपनी power होती है। बस एक free app — माइक्रोसोफ्ट Pulse F X!",
+      "size": 86400
+    },
+    {
+      "id": "03-eq",
+      "file": "vo/03-eq.mp3",
+      "text": "पहला, ten-band E Q. Music हो, Bass Boost हो, या Electronic — एक click में set!",
+      "size": 74592
+    },
+    {
+      "id": "04-compare",
+      "file": "vo/04-compare.mp3",
+      "text": "Default Windows में flat audio, और Pulse F X में सीधा studio sound!",
+      "size": 66816
+    },
+    {
+      "id": "05-bass",
+      "file": "vo/05-bass.mp3",
+      "text": "दूसरा, Bass Boost और Clarity. Effects on करो — खुद सुन लो difference!",
+      "size": 73152
+    },
+    {
+      "id": "06-surround",
+      "file": "vo/06-surround.mp3",
+      "text": "तीसरा, two point six X wide surround stage — Spotify, YouTube, Steam सबके लिए!",
+      "size": 72576
+    },
+    {
+      "id": "07-system",
+      "file": "vo/07-system.mp3",
+      "text": "चौथा, System Audio. हर app, बिना echo के live. One hundred percent free और local!",
+      "size": 92736
+    },
+    {
+      "id": "08-save",
+      "file": "vo/08-save.mp3",
+      "text": "ये reel अभी save कर लो, वरना बाद में ढूंढते रहोगे!",
+      "size": 53856
+    },
+    {
+      "id": "09-cta",
+      "file": "vo/09-cta.mp3",
+      "text": "Direct link चाहिए? Comment में PULSE लिखो — मैं DM कर दूँगा!",
+      "size": 66240
+    }
+  ]
+}

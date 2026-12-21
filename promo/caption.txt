@@ -1,0 +1,16 @@
+Your PC sound feels flat? Turn it on. 🔊💗
+
+Meet Micxrosoft PulseFX — a free, open-source desktop sound enhancer for Windows 10 & 11.
+
+What you get (100% free, no account):
+• 10-band graphic equalizer (31 Hz – 16 kHz, ±12 dB)
+• 5 one-knob effects: Bass Boost, Clarity, Ambience, Surround & Dynamic Boost
+• 9 built-in presets + custom saved presets
+• Echo-free System Audio for Spotify, Chrome, YouTube, Steam, Discord & more
+• Built-in music player with live spectrum visualizer
+• Local & private — zero telemetry, auto device restore
+
+Download the installer or portable build — link in bio!
+github.com/OVAIS69/Micxrosoft-pulse
+
+#PulseFX #WindowsApps #AudioEnhancer #SoundDesign #Equalizer #BassBoost #PCGaming #OpenSource #TechReels #MusicLovers #Windows11 #MotionGraphics #WebDev #IndieDev

@@ -32,7 +32,6 @@
       "output": "dist"
     },
     "win": {
-      "icon": "assets/icon.png",
       "target": [
         {
           "target": "portable",
@@ -48,8 +47,8 @@
       "artifactName": "PulseFX-${version}-portable.exe"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "allowToChangeInstallationDirectory": false,
       "artifactName": "PulseFX-${version}-setup.exe"
     }
   }

@@ -57,14 +57,14 @@ PulseFX makes everything your PC plays sound bigger, deeper and clearer. Load yo
 | Desktop app | Electron 45, vanilla JavaScript, HTML, CSS, Web Audio API |
 | Audio routing | Windows PowerShell 5.1 + in-memory C#/COM CoreAudio helper (`IPolicyConfig`) |
 | Landing page | React 18, TypeScript, Vite 6, Tailwind CSS 3, `motion/react`, `lucide-react` |
-| Packaging | electron-builder (NSIS installer + portable `.exe`) |
+| Packaging | electron-builder (NSIS one-click installer + portable `.exe`) |
 | Icon generation | Zero-dependency Node.js PNG generator (`scripts/make-icon.js`) |
 
 ## Requirements
 
 - **Windows 10 or 11 (64-bit)** to run the app.
 - **Node.js 18+** and npm to build from source.
-- **VB-CABLE** (free donationware by VB-Audio Software) only if you want to use **System Audio** mode. It is **not bundled** — download it from the official page: <https://vb-audio.com/Cable/>.
+- **VB-CABLE** (free donationware by VB-Audio Software) only if you want to use **System Audio** mode. It is **optional** — the PulseFX installer can include it for you, or you can download it separately from the official page: <https://vb-audio.com/Cable/>.
 
 ## Getting started
 
@@ -87,15 +87,14 @@ npm run dist
 
 This produces two artifacts in `dist/`:
 
-- `PulseFX-1.0.0-setup.exe` — NSIS installer with Start Menu and desktop shortcuts.
-- `PulseFX-1.0.0-portable.exe` — single-file portable build, no installation required.
+- `PulseFX-1.0.0-setup.exe` — NSIS installer with **one-click install**, creates desktop and Start Menu shortcuts. **Optionally includes VB-CABLE** virtual audio driver (free donationware by VB-Audio) so System Audio mode works immediately after install — no "Re-check" or manual default-device switching needed. If you decline VB-CABLE, PulseFX works as a local music player only, and you can enable System Audio later from the app.
+
+- `PulseFX-1.0.0-portable.exe` — single-file portable build, no installation required. Same engine, presets and Pulse Pink theme. Runs from any folder or USB stick. No shortcuts are created.
 
 Prebuilt binaries are published on the [GitHub Releases](https://github.com/OVAIS69/Micxrosoft-pulse/releases/latest)
 page, which is also where the landing page's download buttons point.
 
-> **Which file do I need?** Only one — `PulseFX-1.0.0-setup.exe` (installer) **or**
-> `PulseFX-1.0.0-portable.exe` (portable). Both are the complete app. VB-CABLE is optional and
-> only needed for System Audio mode.
+> **Which file do I need?** Only one — `PulseFX-1.0.0-setup.exe` (installer with optional VB-CABLE) **or** `PulseFX-1.0.0-portable.exe` (portable). Both are the complete app. VB-CABLE is optional and only needed for enhancing system audio (Spotify, browsers, games).
 
 Other useful scripts:
 
@@ -152,19 +151,11 @@ Supported formats: MP3, WAV, FLAC, OGG/Opus, M4A/AAC and WebM audio.
 ### System Audio mode
 
 1. Switch to the **System Audio** tab at the top.
-2. The first time, install the free **VB-CABLE** virtual audio device (below), then click **Re-check**.
-3. Press **Start system audio**, then play anything in any app — PulseFX captures it, processes it, and plays the enhanced result on your speakers or headphones.
+2. Choose how to get VB-CABLE:
+   - **During PulseFX installer**: Run the installer and select "Yes, include VB-CABLE" — it installs the virtual audio driver automatically and sets Windows default playback to CABLE Input. System Audio mode is ready immediately after install.
+   - **After installing PulseFX**: Click **Get VB-CABLE** (opens <https://vb-audio.com/Cable/>), or download it yourself. Extract the zip, run `VBCABLE_Setup_x64.exe` as administrator, click **Install Driver**, then reboot if Windows asks you to.
+3. In PulseFX, click **Re-check** — the status should change to **Ready**. Then press **Start system audio**.
 4. Press **Stop capturing** (or simply close PulseFX) to return Windows to your normal playback device.
-
-#### One-time setup: VB-CABLE
-
-1. Open the **System Audio** tab in PulseFX and click **Get VB-CABLE** (opens <https://vb-audio.com/Cable/>), or download it yourself from that page. The package is about 1 MB.
-2. Extract the zip, right-click `VBCABLE_Setup_x64.exe` and choose **Run as administrator**, click **Install Driver**, then reboot if Windows asks you to.
-3. Back in PulseFX, click **Re-check** — the status should change to **Ready**. Then press **Start system audio**.
-
-> VB-CABLE is free donationware by **VB-Audio Software** (<https://www.vb-cable.com>). PulseFX does
-> not bundle or redistribute it; it only links to the official download and automates playback-device
-> switching once the driver is installed.
 
 #### How echo-free routing works
 

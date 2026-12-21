@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Micxrosoft PulseFX — Kinetic Cinema Reel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #141416;
+    color: #fff;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #stage {
+    position: relative;
+    height: 100vh;
+    aspect-ratio: 9 / 16;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas { width: 100%; height: 100%; display: block; background: #1e1e20; }
+  #hud {
+    position: fixed;
+    bottom: 20px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; align-items: center;
+    background: rgba(18, 18, 22, 0.88);
+    border: 1px solid rgba(255,255,255,0.16);
+    padding: 8px 16px; border-radius: 999px; font-size: 13px;
+    z-index: 20;
+  }
+  #hud button {
+    background: #ff2d87; color: #fff; border: none; border-radius: 999px;
+    padding: 6px 16px; font-weight: 700; cursor: pointer; font-size: 13px;
+  }
+  #hud span { color: rgba(255,255,255,0.72); font-variant-numeric: tabular-nums; }
+  body.render-mode #hud { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1080" height="1920"></canvas></div>
+<div id="hud">
+  <button id="playBtn">▶ Play Cinema Reel (20s)</button>
+  <span id="timeLabel">0.0 / 20.2s</span>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 1080;
+  const H = 1920;
+  const DURATION = 20.2;
+  const params = new URLSearchParams(location.search);
+  const RENDER_MODE = params.get('render') === '1';
+  if (RENDER_MODE) document.body.classList.add('render-mode');
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const timeLabel = document.getElementById('timeLabel');
+  const playBtn = document.getElementById('playBtn');
+
+  // Centered 16:9 cinema frame matching 38683.mp4 exact letterbox aesthetic
+  const CW = 1068;
+  const CH = 626;
+  const CX = (W - CW) / 2;
+  const CY = (H - CH) / 2;
+  const CR = 28;
+
+  // Color system
+  const BLACK = '#060608';
+  const WHITE = '#f4f4f6';
+  const INK = '#101014';
+  const PINK = '#ff2d87';
+  const PINK_BRIGHT = '#ff5aa5';
+
+  // Assets (optional — we draw pure vector for ultra-crisp 1080p!)
+  const assetsReady = document.fonts ? document.fonts.ready : Promise.resolve();
+
+  // Math & easing helpers
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+  const easeOutQuart = (x) => 1 - Math.pow(1 - x, 4);
+  const easeOutQuint = (x) => 1 - Math.pow(1 - x, 5);
+  const easeOutExpo = (x) => (x === 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const easeInCubic = (x) => x * x * x;
+  const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const easeOutBack = (x) => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  };
+
+  function rr(x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // Exact PulseFX LogoMark (4-quadrant geometric mark from Brand.tsx)
+  const LOGO_PATH = new Path2D(
+    'M 0 128 C 70.692 128 128 185.308 128 256 L 64 256 C 64 220.654 35.346 192 0 192 Z ' +
+    'M 256 192 C 220.654 192 192 220.654 192 256 L 128 256 C 128 185.308 185.308 128 256 128 Z ' +
+    'M 128 0 C 128 70.692 70.692 128 0 128 L 0 64 C 35.346 64 64 35.346 64 0 Z ' +
+    'M 192 0 C 192 35.346 220.654 64 256 64 L 256 128 C 185.308 128 128 70.692 128 0 Z'
+  );
+
+  // Subtle inline waveform pill (mirrors [whispers], [curious], [shouts]!)
+  function drawInlineWaveTag(cx, cy, label, color, lineColor, t, energy = 0.65) {
+    ctx.save();
+    ctx.font = '500 17px "Consolas", monospace';
+    const tagText = `[${label}]`;
+    const tw = ctx.measureText(tagText).width;
+
+    // Label centered
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, cx, cy + 1);
+
+    // Symmetrical mini waveforms on left & right of [label]
+    const gap = tw / 2 + 16;
+    const bars = 14;
+    const bw = 2.6;
+    const sp = 5.4;
+    ctx.fillStyle = lineColor;
+    for (let side of [-1, 1]) {
+      for (let i = 0; i < bars; i++) {
+        const dist = i / (bars - 1);
+        const env = Math.sin((1 - dist) * Math.PI * 0.85 + 0.15) * (1 - dist * 0.55);
+        const h = 3 + env * energy * (12 + 18 * Math.abs(Math.sin(t * 14 + i * 0.9 + side * 2)));
+        const bx = cx + side * (gap + i * sp);
+        rr(bx - bw / 2, cy - h / 2, bw, h, 1.5);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Draw crisp tracked text (for Slower / Deeper / Wider kinetic stretch!)
+  function drawTrackedText(text, cx, cy, size, fontFamily, weight, tracking, color, scaleX = 1, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.translate(cx, cy);
+    ctx.scale(scaleX, 1);
+    ctx.font = `${weight} ${size}px ${fontFamily}`;
+    ctx.fillStyle = color;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    const chars = Array.from(text);
+    const widths = chars.map((ch) => ctx.measureText(ch).width);
+    const totalW = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
+    let x = -totalW / 2;
+    for (let i = 0; i < chars.length; i++) {
+      ctx.fillText(chars[i], x, 0);
+      x += widths[i] + tracking;
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 1: 0.00 -> 0.98s — BLACK + Parametric Monochrome Sound Ribbon Wave
+  // ---------------------------------------------------------------------------
+  function drawScene1Wave(t) {
+    ctx.fillStyle = BLACK;
+    ctx.fillRect(0, 0, CW, CH);
+
+    const strands = 46;
+    const steps = 110;
+    const intro = easeOutCubic(seg(t, 0.0, 0.35));
+    const exit = seg(t, 0.78, 0.98);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let s = 0; s < strands; s++) {
+      const k = s / (strands - 1);
+      const spread = (k - 0.5) * 2;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const nx = i / steps;
+        const x = nx * CW;
+        const env =
+          Math.sin(nx * Math.PI) *
+          (0.45 + 0.55 * Math.sin(nx * Math.PI * 3.1 + t * 5.2));
+        const y =
+          CH / 2 +
+          spread * (20 + 185 * env * intro) *
+            Math.sin(nx * Math.PI * 2.2 - t * 6.5 + k * 0.65) +
+          Math.cos(nx * 14 + t * 8 + k * 3.2) * (12 * env);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      const alpha = (0.09 + 0.24 * Math.sin(k * Math.PI)) * (1 - exit * 0.75);
+      ctx.strokeStyle = `rgba(245, 245, 250, ${alpha})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Subtle crisp vertical wave-bar sheen near center peak
+    const bars = 26;
+    ctx.save();
+    ctx.globalAlpha = 0.22 * (1 - exit);
+    for (let i = 0; i < bars; i++) {
+      const nx = i / (bars - 1);
+      const x = 180 + nx * (CW - 360);
+      const h = (18 + Math.abs(Math.sin(nx * 9 + t * 10)) * 210) * intro;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x, CH / 2 - h / 2, 1.5, h);
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 2: 0.98 -> 2.00s — WHITE + "Wait." (with pink period drop!)
+  // ---------------------------------------------------------------------------
+  function drawScene2Wait(t) {
+    const lt = t - 0.98;
+    ctx.fillStyle = WHITE;
+    ctx.fillRect(0, 0, CW, CH);
+
+    const enter = easeOutQuint(seg(lt, 0.0, 0.42));
+    const dotDrop = easeOutBack(seg(lt, 0.14, 0.56));
+    const exit = seg(lt, 0.85, 1.02);
+
+    ctx.save();
+    ctx.globalAlpha = 1 - exit * 0.15;
+    ctx.font = '600 156px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const word = 'Wait';
+    const tw = ctx.measureText(word).width;
+    ctx.fillText(word, CW / 2 - 18, CH / 2 + 4 + (1 - enter) * 26);
+
+    // Glossy pink/blue-tinted bouncing period dot
+    const dx = CW / 2 + tw / 2 + 4;
+    const dy = CH / 2 + 46 - (1 - dotDrop) * 70;
+    const dg = ctx.createRadialGradient(dx - 5, dy - 6, 2, dx, dy, 17);
+    dg.addColorStop(0, '#ff8fc4');
+    dg.addColorStop(0.55, PINK);
+    dg.addColorStop(1, '#2563eb');
+    ctx.beginPath();
+    ctx.arc(dx, dy, 15.5 * clamp(dotDrop, 0.01, 1.2), 0, Math.PI * 2);
+    ctx.fillStyle = dg;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 3: 2.00 -> 8.35s — WHITE Editorial Stretch Typography
+  //   "Deeper." (bass sink) → "Wider." (stereo expand) → "Clearer." (crisp focus)
+  // ---------------------------------------------------------------------------
+  function drawScene3KineticWords(t) {
+    ctx.fillStyle = WHITE;
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Subtle soft ambient tint behind current word
+    const tint = t < 4.15 ? 'rgba(255,45,135,0.06)' : t < 6.25 ? 'rgba(124,58,237,0.07)' : 'rgba(56,189,248,0.07)';
+    const g = ctx.createRadialGradient(CW / 2, CH / 2, 10, CW / 2, CH / 2, 420);
+    g.addColorStop(0, tint);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, CW, CH);
+
+    if (t < 4.15) {
+      // "Deeper." — letter-tracking smoothly expands & breathes down like sub-bass!
+      const lt = seg(t, 2.0, 4.15);
+      const ease = easeInOutCubic(lt);
+      const track = lerp(0, 26, easeOutCubic(lt));
+      const scaleX = lerp(0.98, 1.08, ease);
+      const yOff = lerp(-12, 14, ease);
+
+      // Subtle low sub-bass ripple line along bottom third
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= 100; i++) {
+        const nx = i / 100;
+        const x = nx * CW;
+        const env = Math.sin(nx * Math.PI);
+        const amp = (8 + 26 * ease) * env;
+        const y = CH * 0.72 + Math.sin(nx * 10 - t * (5.5 - ease * 2.2)) * amp;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `rgba(255, 45, 135, ${0.14 + ease * 0.22})`;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.restore();
+
+      drawTrackedText('Deeper.', CW / 2, CH / 2 + yOff, 148, '"Segoe UI", system-ui, sans-serif', 600, track, INK, scaleX, 1);
+
+      // Tiny technical metadata pill
+      ctx.save();
+      ctx.globalAlpha = easeOutCubic(seg(t, 2.35, 2.75));
+      ctx.font = '600 18px "Consolas", monospace';
+      ctx.fillStyle = PINK;
+      ctx.textAlign = 'center';
+      ctx.fillText('LOW SHELF · 110 HZ · +16 dB', CW / 2, CH * 0.80);
+      ctx.restore();
+    } else if (t < 6.25) {
+      // "Wider." — expands dramatically left & right with L / R stereo brackets!
+      const lt = seg(t, 4.15, 6.25);
+      const widen = easeOutExpo(seg(lt, 0.0, 0.78));
+      const track = lerp(4, 54, widen);
+      const lrX = lerp(240, 445, widen);
+
+      // Stereo ruler hairlines expanding outward
+      ctx.save();
+      ctx.strokeStyle = 'rgba(16,16,20,0.16)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(CW / 2 - lrX, CH / 2);
+      ctx.lineTo(CW / 2 - lrX, CH / 2 - 120);
+      ctx.moveTo(CW / 2 + lrX, CH / 2);
+      ctx.lineTo(CW / 2 + lrX, CH / 2 - 120);
+      ctx.stroke();
+
+      ctx.font = '700 20px "Consolas", monospace';
+      ctx.fillStyle = '#7c3aed';
+      ctx.textAlign = 'center';
+      ctx.fillText('L', CW / 2 - lrX, CH / 2 - 138);
+      ctx.fillText('R', CW / 2 + lrX, CH / 2 - 138);
+      ctx.restore();
+
+      drawTrackedText('Wider.', CW / 2, CH / 2 + 4, 146, '"Segoe UI", system-ui, sans-serif', 600, track, INK, 1, 1);
+
+      ctx.save();
+      ctx.globalAlpha = easeOutCubic(seg(lt, 0.12, 0.4));
+      ctx.font = '600 18px "Consolas", monospace';
+      ctx.fillStyle = '#7c3aed';
+      ctx.textAlign = 'center';
+      ctx.fillText(`MID / SIDE SURROUND · ${lerp(1.0, 2.6, widen).toFixed(1)}×`, CW / 2, CH * 0.80);
+      ctx.restore();
+    } else {
+      // "Clearer." — optical blur snaps razor-sharp with airy high-freq glint!
+      const lt = seg(t, 6.25, 8.35);
+      const focus = easeOutCubic(seg(lt, 0.0, 0.34));
+      const blurPx = (1 - focus) * 14;
+      ctx.save();
+      if (blurPx > 0.3) ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+      drawTrackedText(
+        'Clearer.',
+        CW / 2,
+        CH / 2 + 4,
+        148,
+        '"Segoe UI", system-ui, sans-serif',
+        600,
+        lerp(16, 4, focus),
+        INK,
+        1,
+        lerp(0.55, 1, focus)
+      );
+      ctx.filter = 'none';
+      ctx.restore();
+
+      // Delicate airy sparkle shimmer near top right of word
+      const sp = seg(lt, 0.18, 0.9);
+      if (sp > 0) {
+        const sA = Math.sin(sp * Math.PI);
+        ctx.save();
+        ctx.globalAlpha = sA * 0.9;
+        ctx.fillStyle = PINK;
+        const sx = CW / 2 + 276, sy = CH / 2 - 58;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 24);
+        ctx.quadraticCurveTo(sx + 3, sy - 3, sx + 24, sy);
+        ctx.quadraticCurveTo(sx + 3, sy + 3, sx, sy + 24);
+        ctx.quadraticCurveTo(sx - 3, sy + 3, sx - 24, sy);
+        ctx.quadraticCurveTo(sx - 3, sy - 3, sx, sy - 24);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = easeOutCubic(seg(lt, 0.1, 0.4));
+      ctx.font = '600 18px "Consolas", monospace';
+      ctx.fillStyle = INK;
+      ctx.textAlign = 'center';
+      ctx.fillText('10-BAND EQ · 31 HZ – 16 KHZ · ZERO MUD', CW / 2, CH * 0.80);
+      ctx.restore();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 4A: 8.35 -> 9.75s — DARK "Play." (whispered, bypassed)
+  // ---------------------------------------------------------------------------
+  function drawScene4ADarkPlay(t) {
+    const lt = t - 8.35;
+    ctx.fillStyle = '#070709';
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Ghostly horizontal translucent silk ribbons behind word
+    ctx.save();
+    for (let s = 0; s < 14; s++) {
+      ctx.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const nx = i / 80;
+        const x = nx * CW;
+        const y =
+          CH * 0.52 +
+          Math.sin(nx * 5.2 + t * 2.1 + s * 0.16) * (30 + s * 5.5) +
+          (s - 7) * 4;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `rgba(255,255,255,${0.03 + 0.035 * Math.sin((s / 13) * Math.PI)})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const enter = easeOutQuart(seg(lt, 0.0, 0.45));
+    ctx.save();
+    ctx.globalAlpha = enter;
+    ctx.font = '500 176px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const word = 'Play';
+    const tw = ctx.measureText(word).width;
+    ctx.fillText(word, CW / 2 - 20, CH / 2 - 14 + (1 - enter) * 18);
+
+    // Glowing coral/pink dot period
+    const dx = CW / 2 + tw / 2 + 8;
+    const dy = CH / 2 + 40;
+    ctx.shadowColor = '#ff4d2e';
+    ctx.shadowBlur = 24;
+    const dg = ctx.createRadialGradient(dx - 5, dy - 6, 2, dx, dy, 17);
+    dg.addColorStop(0, '#ffb49a');
+    dg.addColorStop(0.6, '#ff4d2e');
+    dg.addColorStop(1, '#b91c1c');
+    ctx.beginPath();
+    ctx.arc(dx, dy, 16, 0, Math.PI * 2);
+    ctx.fillStyle = dg;
+    ctx.fill();
+    ctx.restore();
+
+    drawInlineWaveTag(CW / 2, CH - 88, 'bypassed', 'rgba(255,255,255,0.52)', 'rgba(255,255,255,0.45)', t, 0.35);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 4B: 9.75 -> 11.30s — WHITE Editorial Serif Italic "Play?" (curious)
+  // ---------------------------------------------------------------------------
+  function drawScene4BWhitePlayQ(t) {
+    const lt = t - 9.75;
+    ctx.fillStyle = WHITE;
+    ctx.fillRect(0, 0, CW, CH);
+
+    const enter = easeOutBack(seg(lt, 0.0, 0.5));
+    const sway = Math.sin(lt * 5.2) * 0.04;
+
+    // Subtle soft lilac aura around ?
+    const g = ctx.createRadialGradient(CW / 2 + 150, CH / 2, 10, CW / 2 + 150, CH / 2, 230);
+    g.addColorStop(0, 'rgba(139,92,246,0.16)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, CW, CH);
+
+    ctx.save();
+    ctx.translate(CW / 2, CH / 2 - 12);
+    ctx.scale(lerp(0.92, 1, clamp(enter, 0, 1.05)), lerp(0.92, 1, clamp(enter, 0, 1.05)));
+
+    // Editorial Georgia Italic "Play"
+    ctx.font = 'italic 400 202px "Georgia", serif';
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Play', -58, 0);
+
+    // Sculptural iridescent gradient "?" hook (clipped above its built-in dot!)
+    ctx.save();
+    ctx.translate(186, -4);
+    ctx.rotate(sway);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-90, -140, 180, 162);
+    ctx.clip();
+    const qg = ctx.createLinearGradient(-40, -90, 40, 50);
+    qg.addColorStop(0, '#ec4899');
+    qg.addColorStop(0.5, '#7c3aed');
+    qg.addColorStop(1, '#3b82f6');
+    ctx.font = 'italic 700 208px "Georgia", serif';
+    ctx.fillStyle = qg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', 0, 0);
+    ctx.restore();
+
+    // Sole glossy red-pink sculptural dot underneath the hook
+    const dy = 66;
+    const dx = -16;
+    ctx.shadowColor = 'rgba(255,45,96,0.38)';
+    ctx.shadowBlur = 14;
+    const dg = ctx.createRadialGradient(dx - 5, dy - 6, 2, dx, dy, 18);
+    dg.addColorStop(0, '#ffc0cb');
+    dg.addColorStop(0.5, '#ff2d60');
+    dg.addColorStop(1, '#9f1239');
+    ctx.beginPath();
+    ctx.arc(dx, dy, 16.5, 0, Math.PI * 2);
+    ctx.fillStyle = dg;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+
+    drawInlineWaveTag(CW / 2, CH - 88, 'EQ + bass', 'rgba(100,90,130,0.72)', 'rgba(124,58,237,0.5)', t, 0.55);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 4C: 11.30 -> 13.05s — EXPLOSIVE PULSE PINK WIREFRAME TUNNEL "PLAY!"
+  // ---------------------------------------------------------------------------
+  function drawScene4CPinkTunnelPlay(t) {
+    const lt = t - 11.3;
+    const pulse = Math.exp(-lt * 3.5);
+
+    // Deep vivid Pulse Pink → Hot Scarlet radial canvas (mirrors GO! tunnel!)
+    const bg = ctx.createRadialGradient(CW / 2, CH / 2, 20, CW / 2, CH / 2, CW * 0.72);
+    bg.addColorStop(0, '#ff68a8');
+    bg.addColorStop(0.32, '#ff2d87');
+    bg.addColorStop(0.72, '#d8105a');
+    bg.addColorStop(1, '#8c0638');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Perspective radial wireframe rays
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 220, 238, 0.28)';
+    ctx.lineWidth = 1.4;
+    const rays = 28;
+    for (let i = 0; i < rays; i++) {
+      const ang = (i / rays) * Math.PI * 2 + lt * 0.14;
+      ctx.beginPath();
+      ctx.moveTo(CW / 2 + Math.cos(ang) * 40, CH / 2 + Math.sin(ang) * 40);
+      ctx.lineTo(CW / 2 + Math.cos(ang) * 760, CH / 2 + Math.sin(ang) * 760);
+      ctx.stroke();
+    }
+
+    // Concentric rushing perspective rings
+    const rings = 11;
+    for (let r = 0; r < rings; r++) {
+      const ph = ((r / rings) + lt * 1.15) % 1;
+      const rad = Math.pow(ph, 1.85) * 720;
+      ctx.beginPath();
+      ctx.ellipse(CW / 2, CH / 2, rad * 1.15, rad * 0.76, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 235, 244, ${(1 - ph) * 0.55})`;
+      ctx.lineWidth = 1.5 + ph * 2.2;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Giant kinetic white "PLAY!" slamming forward
+    const slam = easeOutBack(seg(lt, 0.0, 0.36));
+    const shake = pulse * 6;
+    ctx.save();
+    ctx.translate(
+      CW / 2 + Math.sin(lt * 95) * shake,
+      CH / 2 - 14 + Math.cos(lt * 88) * shake * 0.7
+    );
+    const sc = lerp(1.36, 1.0, clamp(slam, 0, 1.05)) * (1 + Math.sin(lt * 10) * 0.012);
+    ctx.scale(sc, sc);
+    ctx.font = '800 220px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(80, 0, 35, 0.45)';
+    ctx.shadowBlur = 32;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PLAY!', 0, 0);
+    ctx.restore();
+
+    // White flash punch on cut frame
+    const flash = Math.max(0, 1 - lt / 0.18);
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${flash * 0.55})`;
+      ctx.fillRect(0, 0, CW, CH);
+    }
+
+    drawInlineWaveTag(CW / 2, CH - 88, 'boosted', 'rgba(255,255,255,0.9)', 'rgba(255,255,255,0.8)', t, 1.0);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 5: 13.05 -> 16.35s — BLACK + IRIDESCENT 3D PARAMETRIC SOUND MESH!
+  //   (Directly inspired by frames 13.07–15.66s of 38683.mp4!)
+  // ---------------------------------------------------------------------------
+  function drawScene5ParametricMesh(t) {
+    const lt = t - 13.05;
+    ctx.fillStyle = '#050508';
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Subtle deep navy-plum halo center
+    const bg = ctx.createRadialGradient(CW / 2, CH / 2, 10, CW / 2, CH / 2, 460);
+    bg.addColorStop(0, 'rgba(92, 68, 168, 0.18)');
+    bg.addColorStop(0.55, 'rgba(255, 45, 135, 0.06)');
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, CW, CH);
+
+    const enter = easeOutCubic(seg(lt, 0.0, 0.55));
+    const curves = 58;
+    const steps = 64;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(CW / 2, CH / 2 + 12);
+
+    // Two opposing sweeping ribbon wings (warm coral/pink -> cool violet/blue!)
+    for (let c = 0; c < curves; c++) {
+      const v = c / (curves - 1);
+      const twist = lt * 0.65;
+
+      // Interpolate gorgeous warm-pink -> cream -> electric periwinkle-blue!
+      const r = Math.round(lerp(255, 122, v));
+      const g = Math.round(lerp(116, 148, Math.sin(v * Math.PI * 0.85)));
+      const b = Math.round(lerp(168, 255, v));
+      const a = (0.11 + 0.16 * Math.sin(v * Math.PI)) * enter;
+
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const theta = (u - 0.5) * Math.PI * 2.05;
+        const radX = 240 + 110 * Math.sin(v * Math.PI + twist) + 45 * Math.cos(u * 6 + twist);
+        const radY = 128 + 86 * Math.cos(v * Math.PI * 1.4 - twist * 0.8);
+
+        // 3D sculptural Möbius-like ribbon wave
+        const px =
+          Math.sin(theta + (v - 0.5) * 1.65) * radX * (0.72 + 0.35 * Math.sin(u * Math.PI)) +
+          (v - 0.5) * 180 * Math.cos(theta * 0.8 + twist * 0.6);
+        const py =
+          Math.sin(theta * 1.35 + v * 2.4 + twist) * radY * 0.62 -
+          Math.cos(theta * 0.7 - v * 1.8) * 115 +
+          (v - 0.5) * 65;
+
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = `rgba(${r},${g},${b},${a})`;
+      ctx.lineWidth = 1.45;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Super subtle edge caption whisper at bottom
+    const subA = easeOutCubic(seg(lt, 0.4, 0.95)) * (1 - seg(lt, 2.7, 3.25));
+    if (subA > 0) {
+      ctx.save();
+      ctx.globalAlpha = subA * 0.62;
+      ctx.font = '500 18px "Consolas", monospace';
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.fillText('REAL-TIME WEB AUDIO DSP  ·  48 KHZ STEREO', CW / 2, CH - 52);
+      ctx.restore();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 6: 16.35 -> 17.50s — WHITE "Hear it." + Animated Red Scrubber Waveform
+  // ---------------------------------------------------------------------------
+  function drawScene6HearIt(t) {
+    const lt = t - 16.35;
+    ctx.fillStyle = WHITE;
+    ctx.fillRect(0, 0, CW, CH);
+
+    const enter = easeOutQuint(seg(lt, 0.0, 0.34));
+    ctx.save();
+    ctx.globalAlpha = enter;
+    ctx.textBaseline = 'middle';
+
+    // Editorial Georgia Italic "Hear" in Pulse Pink + bold black "it."
+    ctx.font = 'italic 400 106px "Georgia", serif';
+    ctx.fillStyle = PINK;
+    ctx.textAlign = 'left';
+    const w1 = ctx.measureText('Hear ').width;
+
+    ctx.font = '700 100px "Segoe UI", system-ui, sans-serif';
+    const w2 = ctx.measureText('it.').width;
+
+    const wfW = 148;
+    const totalW = w1 + w2 + 34 + wfW;
+    const sx = CW / 2 - totalW / 2;
+    const cy = CH / 2;
+
+    ctx.font = 'italic 400 106px "Georgia", serif';
+    ctx.fillStyle = PINK;
+    ctx.fillText('Hear ', sx, cy - 2);
+
+    ctx.font = '700 100px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = INK;
+    ctx.fillText('it.', sx + w1, cy);
+
+    // Compact live scrubber waveform
+    const wx = sx + w1 + w2 + 34;
+    const bars = 20;
+    const playhead = clamp(lt / 1.05);
+    for (let i = 0; i < bars; i++) {
+      const p = i / (bars - 1);
+      const env = Math.sin(p * Math.PI);
+      const h = 10 + env * (26 + 48 * Math.abs(Math.sin(i * 1.45 + lt * 12)));
+      const bx = wx + p * wfW;
+      rr(bx - 2, cy - h / 2, 4, h, 2);
+      ctx.fillStyle = p <= playhead ? '#20202a' : 'rgba(16,16,20,0.28)';
+      ctx.fill();
+    }
+
+    // Razor-thin red-pink scrubber playhead bar
+    const px = wx + playhead * wfW;
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(px - 2, cy - 58, 4, 116);
+
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene 7: 17.50 -> 20.20s — WHITE Minimal Brand Lockup (Micxrosoft × PulseFX)
+  // ---------------------------------------------------------------------------
+  function drawScene7EndLockup(t) {
+    const lt = t - 17.5;
+    ctx.fillStyle = WHITE;
+    ctx.fillRect(0, 0, CW, CH);
+
+    const morph = easeOutCubic(seg(lt, 0.0, 0.48));
+    const reveal = easeOutExpo(seg(lt, 0.42, 1.15));
+
+    // Measure full lockup so final state is mathematically dead-center!
+    ctx.font = '700 54px "Segoe UI", system-ui, sans-serif';
+    const pW = ctx.measureText('PulseFX').width;
+    ctx.font = '400 40px "Segoe UI", system-ui, sans-serif';
+    const xW = ctx.measureText('×').width;
+    ctx.font = '600 50px "Georgia", serif';
+    const mW = ctx.measureText('Micxrosoft').width;
+
+    const iconW = 54;
+    const g1 = 22, g2 = 22, g3 = 22;
+    const totalW = iconW + g1 + pW + g2 + xW + g3 + mW;
+    const leftEdge = CW / 2 - totalW / 2;
+    const iconCenterFinal = leftEdge + iconW / 2;
+    const cy = CH / 2 - 12;
+
+    // Phase 1: Pure center monochrome icon mark -> glides smoothly left
+    const iconCx = lerp(CW / 2, iconCenterFinal, reveal);
+    ctx.save();
+    ctx.translate(iconCx, cy);
+    const sc = lerp(0.65, 1.0, morph);
+    ctx.scale(sc, sc);
+    const bh = [20, 38, 56, 38, 20];
+    bh.forEach((h, i) => {
+      const bx = (i - 2) * 11.5;
+      rr(bx - 3.6, -h / 2, 7.2, h, 3.6);
+      ctx.fillStyle = INK;
+      ctx.fill();
+    });
+    ctx.restore();
+
+    // Revealed horizontal lockup: "PulseFX × Micxrosoft"
+    if (reveal > 0.01) {
+      const textStart = leftEdge + iconW + g1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(textStart - 6, cy - 60, (totalW - iconW) * reveal + 16, 120);
+      ctx.clip();
+      ctx.globalAlpha = clamp(reveal * 1.4);
+
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+
+      ctx.font = '700 54px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = INK;
+      ctx.fillText('PulseFX', textStart, cy);
+
+      const xPos = textStart + pW + g2;
+      ctx.font = '400 40px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(16,16,20,0.38)';
+      ctx.fillText('×', xPos, cy - 1);
+
+      ctx.font = '600 50px "Georgia", serif';
+      ctx.fillStyle = INK;
+      ctx.fillText('Micxrosoft', xPos + xW + g3, cy);
+      ctx.restore();
+    }
+
+    // Minimal clean footer metadata tag
+    const metaA = easeOutCubic(seg(lt, 1.05, 1.55));
+    if (metaA > 0) {
+      ctx.save();
+      ctx.globalAlpha = metaA;
+      ctx.font = '600 18px "Consolas", monospace';
+      ctx.fillStyle = 'rgba(16,16,20,0.48)';
+      ctx.textAlign = 'center';
+      ctx.fillText('YOUR SOUND, REVITALIZED  ·  WINDOWS 10 / 11  ·  FREE', CW / 2, cy + 88);
+
+      // Tiny pink dot accent underneath
+      ctx.beginPath();
+      ctx.arc(CW / 2, cy + 124, 5, 0, Math.PI * 2);
+      ctx.fillStyle = PINK;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Minimal corner chrome inside the cinema card (exact 38683.mp4 signature!)
+  function drawCardChrome(t, mode) {
+    const isLight = mode === 'light';
+    const isPink = mode === 'pink';
+    const col = isLight
+      ? 'rgba(16,16,20,0.38)'
+      : isPink
+        ? 'rgba(255,255,255,0.88)'
+        : 'rgba(255,255,255,0.72)';
+
+    const remaining = Math.max(0, Math.ceil(DURATION - t - 0.1));
+    const timer = `0:${String(remaining).padStart(2, '0')}`;
+
+    ctx.save();
+    ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = col;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText('pulsefx', 24, 18);
+
+    ctx.font = '600 17px "Consolas", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(timer, CW - 24, 18);
+    ctx.restore();
+  }
+
+  function renderFrame(t) {
+    t = clamp(t, 0, DURATION);
+
+    // Outer matte dark-charcoal studio canvas
+    const outer = ctx.createLinearGradient(0, 0, 0, H);
+    outer.addColorStop(0, '#2a2a2d');
+    outer.addColorStop(0.5, '#222225');
+    outer.addColorStop(1, '#1a1a1d');
+    ctx.fillStyle = outer;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle elevation shadow under the centered 16:9 cinema card
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 48;
+    ctx.shadowOffsetY = 16;
+    rr(CX, CY, CW, CH, CR);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.restore();
+
+    // Clip to rounded cinema card and render active scene
+    ctx.save();
+    rr(CX, CY, CW, CH, CR);
+    ctx.clip();
+    ctx.translate(CX, CY);
+
+    let mode = 'dark';
+    if (t < 0.98) {
+      drawScene1Wave(t);
+      mode = 'dark';
+    } else if (t < 2.0) {
+      drawScene2Wait(t);
+      mode = 'light';
+    } else if (t < 8.35) {
+      drawScene3KineticWords(t);
+      mode = 'light';
+    } else if (t < 9.75) {
+      drawScene4ADarkPlay(t);
+      mode = 'dark';
+    } else if (t < 11.3) {
+      drawScene4BWhitePlayQ(t);
+      mode = 'light';
+    } else if (t < 13.05) {
+      drawScene4CPinkTunnelPlay(t);
+      mode = 'pink';
+    } else if (t < 16.35) {
+      drawScene5ParametricMesh(t);
+      mode = 'dark';
+    } else if (t < 17.5) {
+      drawScene6HearIt(t);
+      mode = 'light';
+    } else {
+      drawScene7EndLockup(t);
+      mode = 'light';
+    }
+
+    drawCardChrome(t, mode);
+    ctx.restore();
+
+    // Subtle ultra-fine hairline rim around cinema card
+    ctx.save();
+    rr(CX, CY, CW, CH, CR);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    timeLabel.textContent = `${t.toFixed(1)} / ${DURATION.toFixed(1)}s`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Bespoke Cinematic Sound Design (pure Web Audio — matches every cut & word!)
+  // ---------------------------------------------------------------------------
+  function createCinemaAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC({ sampleRate: 48000 });
+    const master = ac.createGain();
+    master.gain.value = 0.9;
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -8;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.14;
+
+    // Lush stereo reverb tail
+    const irLen = Math.floor(ac.sampleRate * 2.2);
+    const ir = ac.createBuffer(2, irLen, ac.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < irLen; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.5) * 0.42;
+      }
+    }
+    const rev = ac.createConvolver();
+    rev.buffer = ir;
+    const revG = ac.createGain();
+    revG.gain.value = 0.28;
+
+    const bus = ac.createGain();
+    bus.gain.value = 1;
+    bus.connect(comp);
+    bus.connect(rev);
+    rev.connect(revG);
+    revG.connect(comp);
+    comp.connect(master);
+
+    const dest = ac.createMediaStreamDestination();
+    master.connect(dest);
+    if (!RENDER_MODE) master.connect(ac.destination);
+
+    const noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const nd = noise.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+
+    function subHit(t, fStart = 120, fEnd = 36, dur = 0.55, vol = 0.72) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(fStart, t);
+      o.frequency.exponentialRampToValueAtTime(fEnd, t + dur * 0.65);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      o.connect(g); g.connect(bus); o.start(t); o.stop(t + dur + 0.04);
+    }
+
+    function tick(t, f = 1350, vol = 0.22) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(f, t);
+      o.frequency.exponentialRampToValueAtTime(f * 0.45, t + 0.04);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.05);
+      o.connect(g); g.connect(bus); o.start(t); o.stop(t + 0.06);
+    }
+
+    function whoosh(t, dur, f0, f1, vol = 0.22, pan0 = 0, pan1 = 0) {
+      const s = ac.createBufferSource(); s.buffer = noise;
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.6;
+      bp.frequency.setValueAtTime(f0, t);
+      bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      const p = ac.createStereoPanner();
+      p.pan.setValueAtTime(pan0, t);
+      p.pan.linearRampToValueAtTime(pan1, t + dur);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(vol, t + dur * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      s.connect(bp); bp.connect(p); p.connect(g); g.connect(bus);
+      s.start(t); s.stop(t + dur + 0.05);
+    }
+
+    function chord(t, notes, dur, vol = 0.11, lpFreq = 2600, bright = false) {
+      notes.forEach((n, idx) => {
+        [-8, 8].forEach((det) => {
+          const o = ac.createOscillator();
+          const lp = ac.createBiquadFilter();
+          const p = ac.createStereoPanner();
+          const g = ac.createGain();
+          o.type = bright ? 'sawtooth' : 'triangle';
+          o.frequency.setValueAtTime(midi(n), t);
+          o.detune.value = det;
+          p.pan.value = det < 0 ? -0.62 : 0.62;
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(lpFreq * 0.6, t);
+          lp.frequency.exponentialRampToValueAtTime(lpFreq, t + dur * 0.22);
+          lp.frequency.exponentialRampToValueAtTime(Math.max(400, lpFreq * 0.45), t + dur);
+          g.gain.setValueAtTime(0.0008, t);
+          g.gain.linearRampToValueAtTime(vol / (1 + idx * 0.12), t + 0.06);
+          g.gain.setValueAtTime(vol / (1 + idx * 0.15), t + dur * 0.68);
+          g.gain.exponentialRampToValueAtTime(0.0006, t + dur);
+          o.connect(lp); lp.connect(p); p.connect(g); g.connect(bus);
+          o.start(t); o.stop(t + dur + 0.05);
+        });
+      });
+    }
+
+    function chime(t, note, dur = 0.9, vol = 0.14, pan = 0) {
+      const o = ac.createOscillator(), p = ac.createStereoPanner(), g = ac.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(midi(note), t);
+      p.pan.value = pan;
+      g.gain.setValueAtTime(0.0008, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0006, t + dur);
+      o.connect(p); p.connect(g); g.connect(bus);
+      o.start(t); o.stop(t + dur + 0.04);
+    }
+
+    function scheduleAll(t0) {
+      // 0.00 -> 0.95s: Dark monochrome ribbon sweep
+      whoosh(t0 + 0.0, 0.92, 260, 2600, 0.24, -0.5, 0.5);
+      subHit(t0 + 0.02, 95, 42, 0.85, 0.5);
+
+      // 0.98s: Hard white cut "Wait."
+      tick(t0 + 0.98, 1650, 0.28);
+      subHit(t0 + 1.12, 130, 56, 0.24, 0.42); // bouncing dot pop
+
+      // 2.00 -> 4.15s: "Deeper." — true sub-bass downward pitch glide!
+      subHit(t0 + 2.02, 118, 34, 2.05, 0.65);
+      chord(t0 + 2.02, [45, 52, 57], 2.0, 0.08, 700, false);
+
+      // 4.15 -> 6.25s: "Wider." — lush stereo panning shimmer
+      whoosh(t0 + 4.15, 1.9, 450, 3200, 0.2, -0.85, 0.85);
+      chord(t0 + 4.15, [48, 55, 62, 67], 2.0, 0.095, 1900, false);
+
+      // 6.25 -> 8.35s: "Clearer." — crisp bright sparkle reveal
+      chime(t0 + 6.28, 79, 1.2, 0.14, -0.4);
+      chime(t0 + 6.45, 84, 1.25, 0.13, 0.4);
+      chime(t0 + 6.62, 91, 1.35, 0.11, 0);
+
+      // 8.35 -> 9.75s: "Play." whispered dark
+      subHit(t0 + 8.35, 80, 38, 0.65, 0.36);
+      chord(t0 + 8.36, [45, 52, 55, 60], 1.35, 0.06, 620, false);
+
+      // 9.75 -> 11.30s: "Play?" curious rising harmonic swell!
+      whoosh(t0 + 9.75, 1.45, 500, 4800, 0.22, -0.25, 0.25);
+      chord(t0 + 9.78, [50, 57, 62, 65, 69], 1.45, 0.085, 2200, false);
+      chime(t0 + 10.65, 76, 0.6, 0.11, 0.2);
+
+      // 11.30 -> 13.05s: EXPLOSIVE "PLAY!" Pink Wireframe Tunnel Drop!
+      subHit(t0 + 11.30, 175, 36, 0.95, 0.95);
+      whoosh(t0 + 11.30, 0.75, 5200, 360, 0.34, 0, 0);
+      chord(t0 + 11.30, [41, 48, 53, 60, 65, 69], 1.72, 0.14, 4200, true); // Huge Fmaj9
+      subHit(t0 + 12.15, 130, 42, 0.45, 0.52);
+
+      // 13.05 -> 16.35s: 3D Parametric Iridescent Sound Mesh!
+      chord(t0 + 13.05, [48, 55, 62, 67, 71], 3.2, 0.115, 2600, false); // Cmaj9 dreamy bloom
+      const arp = [72, 76, 79, 83, 79, 76, 84, 79, 74, 79, 83, 86];
+      arp.forEach((n, i) => {
+        chime(t0 + 13.1 + i * 0.25, n, 0.85, 0.09, i % 2 === 0 ? -0.58 : 0.58);
+      });
+
+      // 16.35 -> 17.50s: Crisp cut "Hear it." + scrubber click!
+      tick(t0 + 16.35, 1950, 0.26);
+      subHit(t0 + 16.36, 125, 48, 0.28, 0.4);
+      [16.5, 16.72, 16.94, 17.16].forEach((ts, idx) => tick(t0 + ts, 900 + idx * 140, 0.09));
+
+      // 17.50 -> 20.20s: Minimal iconic brand resolve chord
+      chime(t0 + 17.52, 72, 2.2, 0.15, -0.35);
+      chime(t0 + 17.64, 79, 2.3, 0.14, 0.35);
+      chime(t0 + 17.88, 84, 2.25, 0.12, 0);
+      subHit(t0 + 17.52, 72, 40, 1.8, 0.35);
+
+      master.gain.setValueAtTime(0.9, t0);
+      master.gain.setValueAtTime(0.9, t0 + 19.3);
+      master.gain.linearRampToValueAtTime(0.0001, t0 + 20.15);
+    }
+
+    return { ac, dest, scheduleAll };
+  }
+
+  let running = false;
+  async function startPlayback(withRecord = false) {
+    await assetsReady;
+    if (running) return null;
+    running = true;
+
+    const audio = createCinemaAudio();
+    if (audio.ac.state === 'suspended') await audio.ac.resume();
+
+    let recorder = null, chunks = [], recordDone = null, chosenMime = '';
+    if (withRecord) {
+      const mimes = [
+        'video/mp4;codecs=avc1.640028,mp4a.40.2',
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4',
+      ];
+      chosenMime = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const combined = new MediaStream([
+        ...canvas.captureStream(30).getVideoTracks(),
+        ...audio.dest.stream.getAudioTracks(),
+      ]);
+      recorder = new MediaRecorder(combined, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 12_000_000,
+        audioBitsPerSecond: 192_000,
+      });
+      recordDone = new Promise((resolve) => {
+        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        recorder.onstop = () => resolve({ blob: new Blob(chunks, { type: chosenMime }), mimeType: chosenMime });
+      });
+      recorder.start(100);
+    }
+
+    const t0 = audio.ac.currentTime + 0.08;
+    audio.scheduleAll(t0);
+
+    return new Promise((resolve) => {
+      function tick() {
+        const elapsed = audio.ac.currentTime - t0;
+        renderFrame(Math.max(0, elapsed));
+        if (elapsed < DURATION + 0.15) {
+          requestAnimationFrame(tick);
+        } else {
+          running = false;
+          if (recorder && recorder.state !== 'inactive') {
+            recorder.stop();
+            recordDone.then(async (res) => { await audio.ac.close(); resolve(res); });
+          } else {
+            audio.ac.close();
+            resolve(null);
+          }
+        }
+      }
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    });
+  }
+
+  playBtn.addEventListener('click', () => {
+    playBtn.disabled = true; playBtn.textContent = 'Playing…';
+    startPlayback(false).then(() => {
+      playBtn.disabled = false; playBtn.textContent = '↻ Replay Cinema Reel';
+    });
+  });
+
+  window.__PULSE_REEL__ = {
+    DURATION,
+    ready: assetsReady,
+    renderAt: async (t) => { await assetsReady; renderFrame(t); return canvas.toDataURL('image/png'); },
+    recordMP4: async () => {
+      const res = await startPlayback(true);
+      const buf = new Uint8Array(await res.blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      }
+      return { mimeType: res.mimeType, size: buf.length, base64: btoa(bin) };
+    },
+  };
+
+  assetsReady.then(() => {
+    const snap = params.get('snapshot');
+    renderFrame(snap !== null ? parseFloat(snap) : 14.5);
+  });
+})();
+</script>
+</body>
+</html>
